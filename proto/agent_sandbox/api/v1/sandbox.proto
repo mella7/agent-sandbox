@@ -1,0 +1,148 @@
+syntax = "proto3";
+
+package agentsandbox.v1;
+
+// agent-sandbox gRPC API. Mirrors the HTTP API one to one.
+// Authentication: "authorization: Bearer <api key>" metadata.
+service Sandbox {
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+  rpc ListRuntimes(ListRuntimesRequest) returns (ListRuntimesResponse);
+  rpc ListNetworkProfiles(ListNetworkProfilesRequest) returns (ListNetworkProfilesResponse);
+  rpc GetCallAudit(GetCallAuditRequest) returns (GetCallAuditResponse);
+}
+
+message ExecuteRequest {
+  string language = 1;                 // python | bash | sh | node
+  string code = 2;
+  map<string, bytes> files = 3;        // relative path -> content, raw bytes (no base64 on gRPC)
+  bytes stdin = 4;
+  map<string, string> env = 5;
+  double timeout_seconds = 6;          // 0 = server default
+  string network_profile = 7;          // "" = server default ("none")
+  string runtime = 8;                  // "" = server default
+  string image = 9;
+  WarmMode warm = 10;
+  map<string, string> labels = 11;
+}
+
+enum WarmMode {
+  WARM_AUTO = 0;
+  WARM_ALWAYS_COLD = 1;
+}
+
+message AuditEvent {
+  string time = 1;
+  string source = 2;
+  string kind = 3;
+  string pod = 4;
+  int64 pid = 5;
+  int64 uid = 6;
+  string binary = 7;
+  string args = 8;
+  string path = 9;
+  string flags = 10;
+  string dest_ip = 11;
+  int32 dest_port = 12;
+  string dest_name = 13;
+  string protocol = 14;
+  string verdict = 15;
+  string signal = 16;
+  string syscall = 17;
+  int64 retval = 18;
+  bool has_retval = 19;
+  string errno = 20;
+  string policy = 21;
+  string detail = 22;
+}
+
+message Finding {
+  string rule = 1;
+  string severity = 2;
+  string summary = 3;
+  repeated int32 events = 4;
+}
+
+message Timings {
+  double queue_ms = 1;
+  double acquire_ms = 2;
+  double pod_ready_ms = 3;
+  double exec_ms = 4;
+  double in_pod_exec_ms = 5;
+  double cleanup_ms = 6;
+  double audit_settle_ms = 7;
+  double total_ms = 8;
+}
+
+message AuditCoverage {
+  repeated string sources = 1;
+  bool process = 2;
+  bool file = 3;
+  bool network = 4;
+  string note = 5;
+}
+
+message SkippedOutput {
+  string path = 1;
+  string reason = 2;
+}
+
+message ExecuteResponse {
+  string call_id = 1;
+  string status = 2;                   // ok | timeout | oom | error
+  int32 exit_code = 3;
+  bool has_exit_code = 4;
+  string signal = 5;
+  string stdout = 6;
+  string stderr = 7;
+  bool stdout_truncated = 8;
+  bool stderr_truncated = 9;
+  map<string, bytes> output_files = 10;
+  repeated SkippedOutput skipped_outputs = 11;
+  repeated AuditEvent audit = 12;
+  int32 audit_dropped = 13;
+  AuditCoverage audit_coverage = 14;
+  repeated Finding findings = 15;
+  string risk = 16;
+  Timings timings = 17;
+  string runtime = 18;
+  string network_profile = 19;
+  string pod = 20;
+  bool warm = 21;
+  string error = 22;
+}
+
+message ListRuntimesRequest {}
+
+message RuntimeInfo {
+  string name = 1;
+  string runtime_class = 2;
+  string description = 3;
+  AuditCoverage audit_coverage = 4;
+  repeated string warm_pools = 5;
+}
+
+message ListRuntimesResponse {
+  repeated RuntimeInfo runtimes = 1;
+}
+
+message ListNetworkProfilesRequest {}
+
+message NetworkProfile {
+  string name = 1;
+  string description = 2;
+  bool dns = 3;
+  repeated string allowed_fqdns = 4;
+}
+
+message ListNetworkProfilesResponse {
+  repeated NetworkProfile profiles = 1;
+}
+
+message GetCallAuditRequest {
+  string call_id = 1;
+}
+
+message GetCallAuditResponse {
+  repeated AuditEvent audit = 1;
+  int32 audit_dropped = 2;
+}
