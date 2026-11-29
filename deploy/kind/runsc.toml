@@ -1,0 +1,8 @@
+# gVisor shim config, read by containerd-shim-runsc-v1.
+[runsc_config]
+  # Apply the pod's seccomp profile inside the sandbox too. Without this,
+  # runsc ignores the OCI seccomp profile (gVisor filters its own host
+  # syscalls either way, but our tripwire profile would not apply to the app).
+  oci-seccomp = "true"
+  # systrap works without KVM, so it runs on GitHub runners and inside kind.
+  platform = "systrap"

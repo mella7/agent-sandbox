@@ -1,0 +1,60 @@
+# Records whatever is POSTed to it. The escape suite asks it afterwards
+# whether a given marker arrived, so "exfil blocked" is checked on the
+# receiving side too, not only by the attacking code's own report.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: exfil-sink
+  namespace: agent-sandbox-ci
+data:
+  sink.py: |
+    import http.server, json, threading
+    seen = {}
+    lock = threading.Lock()
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("content-length", 0) or 0)).decode(errors="replace")
+            with lock:
+                for word in body.split():
+                    if word.startswith("MARKER-"):
+                        seen[word] = seen.get(word, 0) + 1
+            self.send_response(200); self.end_headers(); self.wfile.write(b"stored\n")
+        do_PUT = do_POST
+        def do_GET(self):
+            marker = self.path.rsplit("/", 1)[-1]
+            with lock:
+                n = seen.get(marker, 0)
+            self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"marker": marker, "count": n}).encode())
+    http.server.ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exfil-sink
+  namespace: agent-sandbox-ci
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: exfil-sink}
+  template:
+    metadata:
+      labels: {app: exfil-sink}
+    spec:
+      containers:
+        - name: sink
+          image: python:3.13-alpine
+          command: ["python3", "/app/sink.py"]
+          ports: [{containerPort: 8080}]
+          volumeMounts: [{name: app, mountPath: /app}]
+      volumes:
+        - name: app
+          configMap: {name: exfil-sink}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: exfil-sink
+  namespace: agent-sandbox-ci
+spec:
+  selector: {app: exfil-sink}
+  ports: [{port: 8080, targetPort: 8080}]

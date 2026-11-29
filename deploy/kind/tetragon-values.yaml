@@ -1,0 +1,8 @@
+tetragon:
+  enableProcessCred: true
+  # Only export events from sandbox pods. Policies are scoped in-kernel too;
+  # this keeps the default exec/exit events of every other pod out.
+  exportAllowList: |-
+    {"namespace":["agent-sandbox-pods"]}
+  exportDenyList: |-
+    {"health_check":true}

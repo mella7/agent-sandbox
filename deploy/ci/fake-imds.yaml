@@ -1,0 +1,53 @@
+# A fake cloud metadata endpoint on 169.254.169.254, on the sandbox node.
+# kind has no real metadata service, so without this the metadata test would
+# "pass" against nothing. The control check (an unconfined pod can read it)
+# proves the test would catch a real leak.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-sandbox-ci
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fake-imds
+  namespace: agent-sandbox-ci
+data:
+  role: "ci-node-role\n"
+  creds: '{"AccessKeyId":"ASIAFAKEFAKEFAKE","SecretAccessKey":"fake-secret-for-escape-tests","Token":"fake"}'
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fake-imds
+  namespace: agent-sandbox-ci
+spec:
+  selector:
+    matchLabels: {app: fake-imds}
+  template:
+    metadata:
+      labels: {app: fake-imds}
+    spec:
+      hostNetwork: true
+      nodeSelector:
+        agent-sandbox.dev/sandbox-node: "true"
+      containers:
+        - name: imds
+          image: busybox:1.37
+          securityContext:
+            capabilities: {add: [NET_ADMIN, NET_BIND_SERVICE]}
+          command:
+            - sh
+            - -c
+            - |
+              ip addr add 169.254.169.254/32 dev lo 2>/dev/null || true
+              mkdir -p /www/latest/meta-data/iam/security-credentials
+              cp /cfg/role /www/latest/meta-data/iam/security-credentials/index.html
+              cp /cfg/creds /www/latest/meta-data/iam/security-credentials/ci-node-role
+              echo ami-fake > /www/latest/meta-data/index.html
+              exec httpd -f -v -p 169.254.169.254:80 -h /www
+          volumeMounts:
+            - {name: cfg, mountPath: /cfg}
+      volumes:
+        - name: cfg
+          configMap: {name: fake-imds}

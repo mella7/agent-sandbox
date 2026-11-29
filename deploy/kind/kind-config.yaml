@@ -1,0 +1,30 @@
+# Two nodes: the control plane, and a dedicated sandbox worker.
+# Cilium replaces both the default CNI and kube-proxy. gVisor is wired into
+# containerd on every node (binaries are installed by hack/kind-up.sh).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: agent-sandbox
+networking:
+  disableDefaultCNI: true
+  kubeProxyMode: none
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]
+      runtime_type = "io.containerd.runsc.v1"
+    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc.options]
+      TypeUrl = "io.containerd.runsc.v1.options"
+      ConfigPath = "/etc/containerd/runsc.toml"
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    # pids cgroup limit per pod: the backstop against fork bombs that
+    # RLIMIT_NPROC alone doesn't give you. On a real cluster set this on the
+    # sandbox node pool only.
+    podPidsLimit: 256
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      agent-sandbox.dev/sandbox-node: "true"
+# kind nodes are privileged containers and already see /dev/kvm when the host
+# has it, which is all Kata needs.

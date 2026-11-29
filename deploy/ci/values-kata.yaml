@@ -1,0 +1,22 @@
+# Adds Kata on top of values-ci.yaml. kata-deploy creates the RuntimeClasses.
+runtimes:
+  - name: gvisor
+    runtimeClass: gvisor
+    handler: runsc
+    createRuntimeClass: true
+    auditSources: [hubble]
+    description: "gVisor"
+  - name: runc
+    runtimeClass: null
+    auditSources: [tetragon, hubble]
+    description: "runc"
+  - name: kata
+    runtimeClass: kata-qemu
+    createRuntimeClass: false
+    auditSources: [hubble]
+    description: "Kata Containers (QEMU)"
+
+warmPools:
+  - {runtime: gvisor, network_profile: none, image: default, size: 1, max_idle_seconds: 1800}
+  - {runtime: runc, network_profile: none, image: default, size: 1, max_idle_seconds: 1800}
+  - {runtime: kata, network_profile: none, image: default, size: 1, max_idle_seconds: 1800}

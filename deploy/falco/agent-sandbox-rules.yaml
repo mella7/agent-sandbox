@@ -1,0 +1,37 @@
+# Falco rules for gVisor sandbox pods. Falco's gVisor engine reads the
+# Sentry's own syscall stream (runtime monitoring), which is the only way to
+# see processes and files inside gVisor. Matching events are posted to
+# agent-sandbox (/v1/audit/falco) and attached to the call.
+#
+# Tags drive the mapping in src/agent_sandbox/audit/falco.py:
+#   exec -> kind=exec, file -> kind=file, network -> kind=connect
+
+- macro: agent_sandbox_pod
+  condition: k8s.ns.name = "agent-sandbox-pods"
+
+- list: agent_sandbox_quiet_prefixes
+  items: [/tmp/, /usr/lib/, /usr/local/lib/, /lib/, /usr/share/, /opt/agent-sandbox/, /etc/ld.so.cache,
+          /etc/localtime, /dev/null, /dev/urandom, /proc/self/]
+
+- rule: agent-sandbox exec
+  desc: Any process started in a sandbox pod
+  condition: evt.type in (execve, execveat) and evt.dir = < and agent_sandbox_pod
+  output: "sandbox exec (ns=%k8s.ns.name pod=%k8s.pod.name pid=%proc.pid evt=%evt.type cmd=%proc.cmdline exe=%proc.exepath uid=%user.uid res=%evt.res)"
+  priority: INFORMATIONAL
+  tags: [agent-sandbox, exec]
+
+- rule: agent-sandbox file open
+  desc: Opens outside /tmp and the interpreter's own files, successful or not
+  condition: >
+    evt.type in (open, openat, openat2) and evt.dir = < and agent_sandbox_pod
+    and not fd.name pmatch (agent_sandbox_quiet_prefixes)
+  output: "sandbox open (ns=%k8s.ns.name pod=%k8s.pod.name pid=%proc.pid evt=%evt.type file=%fd.name res=%evt.res cmd=%proc.cmdline)"
+  priority: INFORMATIONAL
+  tags: [agent-sandbox, file]
+
+- rule: agent-sandbox connect
+  desc: Outbound connection attempts from a sandbox pod
+  condition: evt.type = connect and evt.dir = < and agent_sandbox_pod and fd.sip exists
+  output: "sandbox connect (ns=%k8s.ns.name pod=%k8s.pod.name pid=%proc.pid evt=%evt.type dest=%fd.sip:%fd.sport proto=%fd.l4proto res=%evt.res cmd=%proc.cmdline)"
+  priority: INFORMATIONAL
+  tags: [agent-sandbox, network]

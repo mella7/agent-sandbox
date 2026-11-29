@@ -1,0 +1,33 @@
+# Falco with the gVisor engine, posting sandbox events to agent-sandbox.
+#
+#   kubectl -n agent-sandbox-system create secret generic agent-sandbox-falco-token --from-literal=token=$(openssl rand -hex 24)
+#   helm install falco falcosecurity/falco -n falco --create-namespace -f deploy/falco/values-gvisor.yaml \
+#     --set-file customRules.agent-sandbox-rules\\.yaml=deploy/falco/agent-sandbox-rules.yaml \
+#     --set falco.http_output.url="http://agent-sandbox.agent-sandbox-system.svc:8080/v1/audit/falco?token=<token>"
+#   helm upgrade agent-sandbox ... --set audit.falco.enabled=true
+#   # and add "falco" to auditSources of the gvisor runtime
+#
+# Paths match deploy/kind/runsc.toml; on GKE Sandbox use Falco's documented GKE paths.
+driver:
+  kind: gvisor
+  gvisor:
+    runsc:
+      path: /usr/local/bin
+      root: /run/containerd/runsc
+      config: /etc/containerd/runsc.toml
+
+nodeSelector:
+  agent-sandbox.dev/sandbox-node: "true"
+
+falco:
+  json_output: true
+  json_include_output_property: true
+  json_include_tags_property: true
+  http_output:
+    enabled: true
+    # The token travels in the query string because http_output can't set
+    # headers. The URL is cluster-internal; keep the token in a Secret.
+    url: ""
+  rules_files:
+    - /etc/falco/falco_rules.yaml
+    - /etc/falco/rules.d

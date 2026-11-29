@@ -1,0 +1,38 @@
+# Benchmarks: like values-ci.yaml, plus warm pools so warm start can be measured.
+# KATA=1 ./hack/kind-up.sh layers values-kata.yaml on top, which adds Kata.
+image:
+  pullPolicy: Never
+
+sandboxImages:
+  default:
+    image: ghcr.io/mella7/agent-sandbox-runtime:0.1.0
+    languages: [python, bash, shell, sh]
+    pull_policy: Never
+
+runtimes:
+  - name: gvisor
+    runtimeClass: gvisor
+    handler: runsc
+    createRuntimeClass: true
+    auditSources: [hubble]
+    description: "gVisor (systrap)"
+  - name: runc
+    runtimeClass: null
+    auditSources: [tetragon, hubble]
+    description: "runc"
+
+warmPools:
+  - {runtime: gvisor, network_profile: none, image: default, size: 2, max_idle_seconds: 1800}
+  - {runtime: runc, network_profile: none, image: default, size: 2, max_idle_seconds: 1800}
+
+sandboxNodeSelector:
+  agent-sandbox.dev/sandbox-node: "true"
+
+apiKeys:
+  keys:
+    - "ci:ci-token-0123456789abcdef0123"
+
+limits:
+  cpu: "2"
+  memory: 1Gi
+  max_concurrency: 4
