@@ -1,0 +1,67 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-sandbox-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    backend: kubernetes
+    sandbox_namespace: {{ .Values.sandboxNamespace }}
+    runner_service_account: agent-sandbox-runner
+    api_keys_file: /etc/agent-sandbox/api-keys/keys
+    log_code: {{ .Values.server.logCode }}
+    default_runtime: {{ .Values.defaultRuntime }}
+    default_network_profile: {{ .Values.defaultNetworkProfile }}
+    uid_range: {{ toJson .Values.uidRange }}
+    images: {{ toJson .Values.sandboxImages }}
+    limits: {{ toJson .Values.limits }}
+    pools: {{ toJson .Values.warmPools }}
+    sandbox_node_selector: {{ toJson .Values.sandboxNodeSelector }}
+    sandbox_tolerations: {{ toJson .Values.sandboxTolerations }}
+    runtimes:
+    {{- range .Values.runtimes }}
+      - name: {{ .name }}
+        runtime_class: {{ if .runtimeClass }}{{ .runtimeClass }}{{ else }}null{{ end }}
+        audit_sources: {{ toJson .auditSources }}
+        seccomp: {{ if $.Values.seccomp.localhost }}localhost{{ else }}runtime-default{{ end }}
+        description: {{ .description | quote }}
+    {{- end }}
+    network_profiles:
+    {{- range .Values.networkProfiles }}
+      - name: {{ .name }}
+        description: {{ .description | quote }}
+        dns: {{ .dns }}
+        allowed_fqdns: {{ toJson .fqdns }}
+    {{- end }}
+    audit:
+      settle_seconds: {{ .Values.audit.settle_seconds }}
+      max_events_per_call: {{ .Values.audit.max_events_per_call }}
+      tetragon:
+        enabled: {{ .Values.audit.tetragon.enabled }}
+        namespace: {{ .Values.audit.tetragon.namespace }}
+        pod_selector: {{ .Values.audit.tetragon.podSelector | quote }}
+        container: {{ .Values.audit.tetragon.container }}
+      hubble:
+        enabled: {{ .Values.audit.hubble.enabled }}
+        server: {{ .Values.audit.hubble.server }}
+      falco:
+        enabled: {{ .Values.audit.falco.enabled }}
+{{- if not .Values.apiKeys.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agent-sandbox-api-keys
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  keys: |
+    # name:token, one per line
+    {{- range .Values.apiKeys.keys }}
+    {{ . }}
+    {{- end }}
+{{- end }}

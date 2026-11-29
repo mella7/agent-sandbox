@@ -1,0 +1,11 @@
+apiVersion: v2
+name: agent-sandbox
+description: Run AI agent code in short-lived, isolated pods with a kernel-level audit trail
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+keywords: [sandbox, ai-agents, security, gvisor, kata, tetragon, cilium, mcp]
+home: https://github.com/mella7/agent-sandbox
+maintainers:
+  - name: mella7

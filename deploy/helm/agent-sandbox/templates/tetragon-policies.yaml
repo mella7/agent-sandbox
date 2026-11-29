@@ -1,0 +1,194 @@
+{{- if and .Values.audit.tetragon.enabled .Values.audit.tetragon.policies }}
+{{- $ns := .Values.sandboxNamespace }}
+# Tetragon emits process_exec / process_exit for every process without a
+# policy. These policies add file, network and "something was refused"
+# events, scoped in-kernel to sandbox pods by namespace + podSelector.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: agent-sandbox-files
+  namespace: {{ $ns }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "as.sandboxSelector" . | nindent 6 }}
+  kprobes:
+    # Successful opens, outside the paths every interpreter reads on startup.
+    - call: "security_file_open"
+      syscall: false
+      args:
+        - index: 0
+          type: "file"
+          label: "file"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "NotPrefix"
+              values:
+                - "/tmp/"
+                - "/usr/lib/"
+                - "/usr/local/lib/"
+                - "/lib/"
+                - "/lib64/"
+                - "/usr/share/"
+                - "/etc/ld.so.cache"
+                - "/etc/localtime"
+                - "/opt/agent-sandbox/"
+                - "/dev/null"
+                - "/dev/urandom"
+          matchActions:
+            - action: Post
+              rateLimit: "2s"
+    # Failed opens: reading something that isn't there or isn't ours is the
+    # interesting case (SA token, host files), and LSM hooks never see it.
+    - call: "sys_openat"
+      syscall: true
+      return: true
+      args:
+        - index: 1
+          type: "string"
+          label: "path"
+        - index: 2
+          type: "int"
+          label: "flags"
+      returnArg:
+        index: 0
+        type: "int"
+      selectors:
+        - matchReturnArgs:
+            - index: 0
+              operator: "Equal"
+              values: ["-1", "-2", "-13", "-30"]   # EPERM ENOENT EACCES EROFS
+          matchActions:
+            - action: Post
+              rateLimit: "2s"
+    {{- if .Values.audit.tetragon.writeErrors }}
+    # write() hitting the /tmp size limit.
+    - call: "sys_write"
+      syscall: true
+      return: true
+      args:
+        - index: 0
+          type: "int"
+          label: "fd"
+      returnArg:
+        index: 0
+        type: "int"
+      selectors:
+        - matchReturnArgs:
+            - index: 0
+              operator: "Equal"
+              values: ["-28"]   # ENOSPC
+          matchActions:
+            - action: Post
+              rateLimit: "10s"
+    {{- end }}
+---
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: agent-sandbox-network
+  namespace: {{ $ns }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "as.sandboxSelector" . | nindent 6 }}
+  kprobes:
+    {{- if eq .Values.audit.tetragon.connectHook "tcp_connect" }}
+    - call: "tcp_connect"
+      syscall: false
+      args:
+        - index: 0
+          type: "sock"
+    {{- else }}
+    # Every connect() attempt (TCP, UDP, unix), seen before Cilium drops the
+    # packet, so blocked attempts are recorded with their destination.
+    - call: "security_socket_connect"
+      syscall: false
+      args:
+        - index: 1
+          type: "sockaddr"
+          label: "address"
+    {{- end }}
+    {{- if .Values.audit.tetragon.enforceMetadataKill }}
+    # Enforcement, not just audit: a TCP connect to link-local / CGNAT
+    # metadata ranges kills the process outright. Belt and braces with the
+    # Cilium egressDeny; also covers clusters where that policy is missing.
+    - call: "tcp_connect"
+      syscall: false
+      args:
+        - index: 0
+          type: "sock"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "DAddr"
+              values:
+                - "169.254.0.0/16"
+                - "100.100.100.200/32"
+                - "168.63.129.16/32"
+          matchActions:
+            - action: Sigkill
+            - action: Post
+    {{- end }}
+---
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: agent-sandbox-refusals
+  namespace: {{ $ns }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "as.sandboxSelector" . | nindent 6 }}
+  kprobes:
+    # seccomp rejects a syscall before any tracepoint or syscall kprobe runs,
+    # so a plain EPERM leaves no trace. The profile KILLs on its tripwire
+    # syscalls instead, and the kill path goes through force_sig_seccomp(),
+    # whose first argument is the syscall number.
+    - call: "force_sig_seccomp"
+      syscall: false
+      args:
+        - index: 0
+          type: "int"
+          label: "syscall"
+    # Process creation refused (pids limit / RLIMIT_NPROC). Rate limited:
+    # a fork bomb produces millions of these.
+    - call: "sys_clone"
+      syscall: true
+      return: true
+      args:
+        - index: 0
+          type: "uint64"
+          label: "flags"
+      returnArg:
+        index: 0
+        type: "int"
+      selectors:
+        - matchReturnArgs:
+            - index: 0
+              operator: "Equal"
+              values: ["-11"]   # EAGAIN
+          matchActions:
+            - action: Post
+              rateLimit: "10s"
+    # Identity changes. Sandboxed code has no reason to call these at all.
+    {{- range list "sys_setuid" "sys_setgid" "sys_setreuid" "sys_setregid" "sys_setresuid" "sys_setresgid" }}
+    - call: {{ . | quote }}
+      syscall: true
+      return: true
+      args:
+        - index: 0
+          type: "int"
+          label: "id"
+      returnArg:
+        index: 0
+        type: "int"
+    {{- end }}
+{{- end }}

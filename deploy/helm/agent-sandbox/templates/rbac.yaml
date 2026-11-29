@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+---
+# Identity of the sandbox pods. No token is mounted and it has no bindings;
+# it exists so pods don't run as the namespace's "default" account.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-sandbox-runner
+  namespace: {{ .Values.sandboxNamespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The server can manage pods in the sandbox namespace and nothing else there:
+# no secrets, no configmaps, no services, no policy objects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agent-sandbox-server
+  namespace: {{ .Values.sandboxNamespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, watch, delete, patch]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    # websocket exec authorizes as "get" on older clusters, "create" on newer
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-sandbox-server
+  namespace: {{ .Values.sandboxNamespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agent-sandbox-server
+subjects:
+  - kind: ServiceAccount
+    name: agent-sandbox
+    namespace: {{ .Release.Namespace }}
+{{- if and .Values.audit.tetragon.enabled }}
+---
+# Read Tetragon's JSON export through the log API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agent-sandbox-read-tetragon
+  namespace: {{ .Values.audit.tetragon.namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, get]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-sandbox-read-tetragon
+  namespace: {{ .Values.audit.tetragon.namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agent-sandbox-read-tetragon
+subjects:
+  - kind: ServiceAccount
+    name: agent-sandbox
+    namespace: {{ .Release.Namespace }}
+{{- end }}

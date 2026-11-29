@@ -1,0 +1,202 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels:
+      {{- include "as.serverSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "as.serverSelector" . | nindent 8 }}
+      annotations:
+        checksum/values: {{ toJson .Values | sha256sum }}
+    spec:
+      serviceAccountName: agent-sandbox
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # A call can run for max_timeout_seconds; let in-flight calls finish.
+      terminationGracePeriodSeconds: {{ add (int .Values.limits.max_timeout_seconds) 30 }}
+      containers:
+        - name: server
+          image: {{ .Values.image.server }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["agent-sandbox-server"]
+          env:
+            - name: AGENT_SANDBOX_CONFIG
+              value: /etc/agent-sandbox/config/config.yaml
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if .Values.audit.falco.enabled }}
+            - name: AGENT_SANDBOX_FALCO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.audit.falco.tokenSecret }}
+                  key: token
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: grpc, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: config, mountPath: /etc/agent-sandbox/config, readOnly: true}
+            - {name: api-keys, mountPath: /etc/agent-sandbox/api-keys, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: agent-sandbox-config
+        - name: api-keys
+          secret:
+            secretName: {{ include "as.apiKeysSecret" . }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.server.service.type }}
+  selector:
+    {{- include "as.serverSelector" . | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.server.service.httpPort }}, targetPort: http}
+    - {name: grpc, port: {{ .Values.server.service.grpcPort }}, targetPort: grpc, appProtocol: grpc}
+---
+# The server is the only thing allowed to talk to the Kubernetes API about
+# sandbox pods, so lock down who can reach it and what it can reach.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent-sandbox-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "as.serverSelector" . | nindent 6 }}
+  ingress:
+    - {{- if .Values.server.allowedClients }}
+      fromEndpoints:
+        {{- toYaml .Values.server.allowedClients | nindent 8 }}
+      {{- else }}
+      fromEntities: [cluster]
+      {{- end }}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+            - {port: "9090", protocol: TCP}
+    # kubelet health probes
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+  egress:
+    - toEntities: [kube-apiserver]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:app.kubernetes.io/name: hubble-relay
+      toPorts:
+        - ports:
+            - {port: "4245", protocol: TCP}
+            - {port: "80", protocol: TCP}
+{{- if .Values.mcp.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-sandbox-mcp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-sandbox
+      app.kubernetes.io/component: mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-sandbox
+        app.kubernetes.io/component: mcp
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mcp
+          image: {{ .Values.mcp.image }}
+          args: ["agent-sandbox-mcp", "--transport", "streamable-http", "--host", "0.0.0.0",
+                 "--port", "{{ .Values.mcp.port }}", "--quarantine-on", "{{ .Values.mcp.quarantineOn }}"]
+          env:
+            - name: AGENT_SANDBOX_URL
+              value: http://agent-sandbox.{{ .Release.Namespace }}.svc:{{ .Values.server.service.httpPort }}
+            - name: AGENT_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agent-sandbox-mcp-token
+                  key: token
+          ports:
+            - {name: mcp, containerPort: {{ .Values.mcp.port }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-sandbox-mcp
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: agent-sandbox
+    app.kubernetes.io/component: mcp
+  ports:
+    - {name: mcp, port: {{ .Values.mcp.port }}, targetPort: mcp}
+{{- end }}

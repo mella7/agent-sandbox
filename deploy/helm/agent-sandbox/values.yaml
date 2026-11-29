@@ -1,0 +1,198 @@
+# agent-sandbox Helm values.
+#
+# Requirements: Cilium as the CNI (for FQDN egress policies and Hubble) and,
+# for the full audit trail on runc pods, Tetragon. See docs/network-profiles.md
+# and docs/audit.md for why.
+
+image:
+  server: ghcr.io/mella7/agent-sandbox-server:0.1.0
+  pullPolicy: IfNotPresent
+
+# Images sandbox pods may run. The admission policy refuses any other image in
+# the sandbox namespace, so a compromised server can't start arbitrary images.
+sandboxImages:
+  default:
+    image: ghcr.io/mella7/agent-sandbox-runtime:0.1.0
+    languages: [python, bash, shell, sh]
+    pull_policy: IfNotPresent
+
+sandboxNamespace: agent-sandbox-pods
+createSandboxNamespace: true
+
+# One entry per runtime agents can pick. runtimeClass: null means the node
+# default (runc). auditSources lists what can actually see inside the pod:
+# host eBPF (Tetragon) can't see gVisor or Kata guests, Hubble sees every
+# runtime's packets. See docs/audit.md.
+runtimes:
+  - name: gvisor
+    runtimeClass: gvisor
+    handler: runsc
+    createRuntimeClass: true
+    auditSources: [hubble]
+    description: "gVisor user-space kernel. Default. Runs anywhere, including CI on kind."
+  - name: runc
+    runtimeClass: null
+    auditSources: [tetragon, hubble]
+    description: "Plain containers on the host kernel. Weakest isolation, full eBPF visibility."
+  # - name: kata
+  #   runtimeClass: kata-qemu        # created by kata-deploy
+  #   createRuntimeClass: false
+  #   auditSources: [hubble]
+  #   description: "Kata Containers micro-VM. Needs /dev/kvm on the node."
+defaultRuntime: gvisor
+
+# Allow runc at all? With false, the admission policy rejects sandbox pods
+# without a runtimeClassName, whatever the server asks for.
+allowRunc: true
+
+# Network profiles. Each one becomes a CiliumNetworkPolicy selecting pods
+# labelled agent-sandbox.dev/net-profile=<name>. Everything not listed is
+# denied, and the deny list below applies to every profile.
+networkProfiles:
+  - name: none
+    description: "No network at all, including DNS"
+    dns: false
+    fqdns: []
+  - name: pypi-only
+    description: "HTTPS to pypi.org and files.pythonhosted.org (pip install)"
+    dns: true
+    fqdns: [pypi.org, files.pythonhosted.org]
+  # Note: an FQDN allowlist can't tell `git clone` from `git push` with an
+  # attacker's token. Allowing github.com allows writing to github.com.
+  - name: github
+    description: "HTTPS to github.com and its download hosts. Can also push: treat as an exfil path"
+    dns: true
+    fqdns: [github.com, codeload.github.com, objects.githubusercontent.com, raw.githubusercontent.com]
+defaultNetworkProfile: none
+
+# Require the TLS SNI to match the allowed name, not just the IP the name
+# resolved to. Closes most of the "shared CDN IP" gap (see THREAT_MODEL.md).
+sniEnforcement: true
+
+# Destinations denied for every sandbox pod in every profile, enforced with
+# egressDeny so no allow rule can re-open them.
+alwaysDeny:
+  cidrs:
+    - 169.254.0.0/16       # link-local: AWS/GCP/Azure/OpenStack metadata, ECS task metadata
+    - 100.64.0.0/10        # CGNAT range, includes Alibaba metadata 100.100.100.200
+    - 168.63.129.16/32     # Azure WireServer
+    - 10.0.0.0/8           # private networks outside the cluster (VPC hosts, on-prem)
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - fd00:ec2::254/128    # AWS IMDS over IPv6
+    - fc00::/7
+    - fe80::/10
+  entities: [host, remote-node, kube-apiserver, health, ingress]
+
+limits:
+  cpu: "1"
+  memory: 512Mi
+  tmp_size: 64Mi
+  tmp_medium: Memory
+  default_timeout_seconds: 30
+  max_timeout_seconds: 300
+  max_procs: 128
+  max_output_bytes: 1048576
+  max_output_files_bytes: 8388608
+  max_request_bytes: 8388608
+  max_concurrency: 16
+  kill_grace_seconds: 5
+
+# Hard caps for the whole sandbox namespace.
+quota:
+  pods: "64"
+  cpu: "64"
+  memory: 64Gi
+
+# Warm pools: pre-started pods per (runtime, profile, image). Cuts the cold
+# start (schedule + sandbox boot) out of the request path.
+warmPools:
+  - runtime: gvisor
+    network_profile: none
+    image: default
+    size: 2
+    max_idle_seconds: 900
+
+# Schedule sandbox pods on dedicated nodes. Strongly recommended: the kubelet
+# pids limit is per node, and a noisy sandbox should not share a node with
+# your databases.
+sandboxNodeSelector: {}
+#  agent-sandbox.dev/sandbox-node: "true"
+sandboxTolerations: []
+#  - key: agent-sandbox.dev/sandbox-node
+#    operator: Exists
+#    effect: NoSchedule
+
+# Random UID per pod from this range. RLIMIT_NPROC is counted per UID, so a
+# unique UID turns it into a per-pod process limit.
+uidRange: [100000, 1999999]
+
+# Use the generated seccomp profile (needs the installer DaemonSet below).
+# With false, sandbox pods use RuntimeDefault.
+seccomp:
+  localhost: true
+  installer:
+    enabled: true
+    image: busybox:1.37
+    kubeletRoot: /var/lib/kubelet
+
+audit:
+  settle_seconds: 2.0
+  max_events_per_call: 2000
+  tetragon:
+    enabled: true
+    namespace: tetragon
+    podSelector: app.kubernetes.io/name=tetragon
+    container: export-stdout
+    # Create the TracingPolicies. Turn off if Tetragon isn't installed.
+    policies: true
+    # sys_write return probe, for "disk full" evidence. Fires on every write
+    # on the node (filtered to sandbox pods in-kernel). Fine on dedicated
+    # sandbox nodes; consider false on shared nodes.
+    writeErrors: true
+    # Kill any sandbox process that connects to a link-local / metadata
+    # address, in addition to Cilium dropping the packet.
+    enforceMetadataKill: true
+    connectHook: security_socket_connect
+  hubble:
+    enabled: true
+    server: hubble-relay.kube-system.svc.cluster.local:80
+  falco:
+    enabled: false
+    # Secret with key "token"; Falco posts to /v1/audit/falco?token=...
+    tokenSecret: agent-sandbox-falco-token
+
+# API keys: name:token lines. Leave empty to supply your own Secret.
+apiKeys:
+  existingSecret: ""
+  # Only for development. Generate real keys with: openssl rand -hex 24
+  keys: []
+  #  - "ci:replace-me-with-a-long-random-token"
+
+server:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "2", memory: 1Gi}
+  logCode: false
+  service:
+    type: ClusterIP
+    httpPort: 8080
+    grpcPort: 9090
+  # Who may call the API. Cilium endpoint selectors; empty allows the whole cluster.
+  allowedClients: []
+  #  - matchLabels:
+  #      k8s:io.kubernetes.pod.namespace: agents
+
+mcp:
+  # In-cluster MCP server over streamable HTTP, for agents running in the cluster.
+  enabled: false
+  image: ghcr.io/mella7/agent-sandbox-server:0.1.0
+  port: 8000
+  quarantineOn: high
+
+admissionPolicy:
+  enabled: true
+
+podSecurity:
+  enforce: restricted

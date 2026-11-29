@@ -1,0 +1,100 @@
+{{- range .Values.runtimes }}
+{{- if and .runtimeClass .createRuntimeClass }}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: {{ .runtimeClass }}
+  labels:
+    {{- include "as.labels" $ | nindent 4 }}
+handler: {{ .handler }}
+{{- if $.Values.sandboxNodeSelector }}
+scheduling:
+  nodeSelector:
+    {{- toYaml $.Values.sandboxNodeSelector | nindent 4 }}
+  {{- if $.Values.sandboxTolerations }}
+  tolerations:
+    {{- toYaml $.Values.sandboxTolerations | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.seccomp.localhost .Values.seccomp.installer.enabled }}
+---
+# Copies the seccomp profile to every node that can run sandbox pods. Kubelet
+# resolves Localhost profiles relative to <kubelet-root>/seccomp/.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-sandbox-seccomp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+data:
+  profile.json: |
+    {{- .Files.Get "files/seccomp-profile.json" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent-sandbox-seccomp-installer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seccomp-installer
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-sandbox
+      app.kubernetes.io/component: seccomp-installer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-sandbox
+        app.kubernetes.io/component: seccomp-installer
+      annotations:
+        checksum/profile: {{ .Files.Get "files/seccomp-profile.json" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- if .Values.sandboxNodeSelector }}
+      nodeSelector:
+        {{- toYaml .Values.sandboxNodeSelector | nindent 8 }}
+      {{- end }}
+      {{- if .Values.sandboxTolerations }}
+      tolerations:
+        {{- toYaml .Values.sandboxTolerations | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: install
+          image: {{ .Values.seccomp.installer.image }}
+          command: ["sh", "-c", "mkdir -p /host-seccomp/agent-sandbox && cp /profile/profile.json /host-seccomp/agent-sandbox/profile.json.tmp && mv /host-seccomp/agent-sandbox/profile.json.tmp /host-seccomp/agent-sandbox/profile.json && echo installed"]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL], add: [DAC_OVERRIDE]}
+          volumeMounts:
+            - {name: profile, mountPath: /profile, readOnly: true}
+            - {name: host-seccomp, mountPath: /host-seccomp}
+      containers:
+        - name: pause
+          image: {{ .Values.seccomp.installer.image }}
+          command: ["sh", "-c", "trap 'exit 0' TERM; while true; do sleep 3600 & wait; done"]
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {cpu: 10m, memory: 16Mi}
+          securityContext:
+            runAsUser: 65534
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: profile
+          configMap:
+            name: agent-sandbox-seccomp
+        - name: host-seccomp
+          hostPath:
+            path: {{ .Values.seccomp.installer.kubeletRoot }}/seccomp
+            type: DirectoryOrCreate
+{{- end }}

@@ -1,0 +1,103 @@
+# Layer 1: every sandbox pod starts with no network in either direction.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent-sandbox-default-deny
+  namespace: {{ .Values.sandboxNamespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  description: "agent-sandbox: deny all ingress and egress unless a profile allows it"
+  endpointSelector:
+    matchLabels:
+      {{- include "as.sandboxSelector" . | nindent 6 }}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - {}
+  egress:
+    - {}
+---
+# Layer 2: destinations no profile can ever open. Deny rules win over allow
+# rules in Cilium, so a typo in a profile can't re-open the metadata endpoint.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: agent-sandbox-always-deny
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+spec:
+  description: "agent-sandbox: metadata endpoints, private ranges, nodes and the API server are never reachable"
+  endpointSelector:
+    matchLabels:
+      {{- include "as.sandboxSelector" . | nindent 6 }}
+      k8s:io.kubernetes.pod.namespace: {{ .Values.sandboxNamespace }}
+  egressDeny:
+    - toCIDR:
+        {{- toYaml .Values.alwaysDeny.cidrs | nindent 8 }}
+    - toEntities:
+        {{- toYaml .Values.alwaysDeny.entities | nindent 8 }}
+  ingressDeny:
+    - fromEntities: [world]
+{{- range .Values.networkProfiles }}
+{{- if or .fqdns .endpoints }}
+---
+# Profile "{{ .name }}": {{ .description }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent-sandbox-profile-{{ .name }}
+  namespace: {{ $.Values.sandboxNamespace }}
+  labels:
+    {{- include "as.labels" $ | nindent 4 }}
+spec:
+  description: {{ printf "agent-sandbox profile %s: %s" .name .description | quote }}
+  endpointSelector:
+    matchLabels:
+      {{- include "as.sandboxSelector" $ | nindent 6 }}
+      agent-sandbox.dev/net-profile: {{ .name }}
+  egress:
+    {{- if .fqdns }}
+    # DNS goes through Cilium's DNS proxy, which only answers for the allowed
+    # names (REFUSED otherwise). That blocks DNS tunnelling too.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+          rules:
+            dns:
+              {{- range .fqdns }}
+              - matchName: {{ . | quote }}
+              {{- end }}
+    # Then only the IPs those names resolved to, on 443, and (with
+    # sniEnforcement) only when the TLS SNI is one of the names.
+    - toFQDNs:
+        {{- range .fqdns }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+          {{- if $.Values.sniEnforcement }}
+          serverNames:
+            {{- range .fqdns }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- end }}
+    {{- end }}
+    {{- range .endpoints }}
+    # In-cluster destination (toFQDNs does not match cluster endpoints).
+    - toEndpoints:
+        - {{- toYaml .selector | nindent 10 }}
+      toPorts:
+        - ports:
+            {{- range .ports }}
+            - {port: {{ . | quote }}, protocol: TCP}
+            {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
