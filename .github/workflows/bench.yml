@@ -1,0 +1,73 @@
+name: bench
+
+# Manual + weekly. Numbers from shared CI runners are noisy (2-4 vCPUs,
+# neighbours, nested virtualization for Kata). Use them for relative
+# comparisons on the same run; use the cloud VM path in docs/runtimes.md for
+# numbers worth quoting.
+
+on:
+  workflow_dispatch:
+    inputs:
+      reps:
+        description: repetitions per cell
+        default: "15"
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: runc-gvisor
+            runtimes: runc,gvisor
+            kata: "0"
+            experimental: false
+          - name: runc-gvisor-kata
+            runtimes: runc,gvisor,kata
+            kata: "1"
+            experimental: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - name: Enable KVM
+        if: matrix.kata == '1'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo modprobe vhost_vsock || true
+      - run: pip install "./sdk/python" matplotlib
+      - name: Cluster up
+        env:
+          KATA: ${{ matrix.kata }}
+          VALUES: deploy/ci/values-bench.yaml
+        run: ./hack/kind-up.sh
+      - name: Run
+        env:
+          AGENT_SANDBOX_URL: http://localhost:8080
+          AGENT_SANDBOX_TOKEN: ci-token-0123456789abcdef0123
+        run: |
+          kubectl -n agent-sandbox-system port-forward svc/agent-sandbox 8080:8080 > /tmp/pf.log 2>&1 &
+          sleep 5
+          python bench/run.py --runtimes "${{ matrix.runtimes }}" --reps "${{ inputs.reps || 15 }}" \
+            --label "kind on GitHub ubuntu-24.04 ($(nproc) vCPU, kernel $(uname -r))"
+          python bench/render.py bench/results/latest.json
+          cat bench/results/latest.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.name }}
+          path: bench/results/

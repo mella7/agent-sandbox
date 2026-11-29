@@ -1,0 +1,121 @@
+name: escape-suite
+
+# Every change: bring up kind with Cilium, Tetragon and gVisor, deploy
+# agent-sandbox, and run the escape suite per runtime.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  escape:
+    name: escape (${{ matrix.runtime }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # runc: Tetragon sees everything, so every audit expectation is required.
+          - runtime: runc
+            require_audit: "1"
+          # gVisor: host eBPF can't see inside the Sentry. Network audit (Hubble)
+          # is required; process/file expectations are reported as not observable.
+          - runtime: gvisor
+            require_audit: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - run: pip install "./sdk/python" pytest -e .
+      - name: Cluster up
+        run: ./hack/kind-up.sh
+      - name: Expose the API
+        run: |
+          kubectl -n agent-sandbox-system port-forward svc/agent-sandbox 8080:8080 > /tmp/pf-api.log 2>&1 &
+          kubectl -n agent-sandbox-ci port-forward svc/exfil-sink 18080:8080 > /tmp/pf-sink.log 2>&1 &
+          sleep 5
+      - name: Positive control - fake metadata endpoint is readable without the sandbox
+        run: ./hack/control-imds.sh
+      - name: Escape suite
+        env:
+          AGENT_SANDBOX_URL: http://localhost:8080
+          AGENT_SANDBOX_TOKEN: ci-token-0123456789abcdef0123
+          ESCAPE_RUNTIME: ${{ matrix.runtime }}
+          ESCAPE_REQUIRE_AUDIT: ${{ matrix.require_audit }}
+          ESCAPE_ALLOW_UNSAFE: "1"
+          ESCAPE_EXPECT_INTERNET: "1"
+          ESCAPE_SINK_URL: http://localhost:18080
+          ESCAPE_REPORT_DIR: escape-report
+        run: |
+          ESCAPE_SINK_IP=$(kubectl -n agent-sandbox-ci get svc exfil-sink -o jsonpath='{.spec.clusterIP}')
+          export ESCAPE_SINK_IP
+          api=$(kubectl -n agent-sandbox-system get svc agent-sandbox -o jsonpath='{.spec.clusterIP}')
+          dns=$(kubectl -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
+          export ESCAPE_LATERAL_TARGETS="{\"agent-sandbox-api\": [\"$api\", 8080], \"kube-dns-tcp\": [\"$dns\", 53], \"exfil-sink\": [\"$ESCAPE_SINK_IP\", 8080]}"
+          pytest -v escape-tests
+      - name: Report
+        if: always()
+        run: cat escape-report/escape-report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: escape-report-${{ matrix.runtime }}
+          path: escape-report/
+      - name: Debug dump
+        if: failure()
+        run: ./hack/debug-dump.sh
+
+  escape-kata:
+    # Kata needs /dev/kvm. GitHub's standard Linux runners expose it (nested
+    # virtualization); it has to be made accessible first. Kept non-blocking
+    # until it has a track record: kata-in-kind is the least travelled path.
+    name: escape (kata, experimental)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          sudo modprobe vhost_vsock || true
+      - run: pip install "./sdk/python" pytest -e .
+      - run: KATA=1 ./hack/kind-up.sh
+      - name: Escape suite (kata)
+        env:
+          AGENT_SANDBOX_URL: http://localhost:8080
+          AGENT_SANDBOX_TOKEN: ci-token-0123456789abcdef0123
+          ESCAPE_RUNTIME: kata
+          ESCAPE_ALLOW_UNSAFE: "1"
+          ESCAPE_REPORT_DIR: escape-report
+        run: |
+          kubectl -n agent-sandbox-system port-forward svc/agent-sandbox 8080:8080 > /tmp/pf.log 2>&1 &
+          sleep 5
+          pytest -v escape-tests/test_escapes.py
+      - name: Report
+        if: always()
+        run: cat escape-report/escape-report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Debug dump
+        if: failure()
+        run: ./hack/debug-dump.sh
