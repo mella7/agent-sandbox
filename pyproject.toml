@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-sandbox"
+version = "0.1.0"
+description = "Run AI agent code in short-lived, isolated Kubernetes pods with a kernel-level audit trail"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Mohamed Ali Mellah" }]
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "pydantic>=2.6",
+  "pyyaml>=6",
+  "kubernetes>=29",
+  "grpcio>=1.85",
+  "protobuf>=7.35",
+  "prometheus-client>=0.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5", "grpcio-tools>=1.85", "jsonschema>=4"]
+
+[project.scripts]
+agent-sandbox-server = "agent_sandbox.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+agent_sandbox = ["runner.py"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["src/agent_sandbox/api/v1/*_pb2*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# runner.py runs inside arbitrary images, kept to plain old-python style on purpose
+"runner/runner.py" = ["UP031", "UP032"]
