@@ -270,6 +270,14 @@ def run_payload(payload, workdir):
 
     os.makedirs(workdir, mode=0o700, exist_ok=True)
     out_dir = os.path.join(workdir, "out")
+    # In a session the working directory persists between calls; ./out does
+    # not, so each call returns only what it wrote.
+    if os.path.lexists(out_dir):
+        if os.path.islink(out_dir) or not os.path.isdir(out_dir):
+            os.unlink(out_dir)
+        else:
+            import shutil
+            shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir, mode=0o700, exist_ok=True)
     home = os.path.join(os.path.dirname(workdir.rstrip("/")) or "/tmp", "home")
     os.makedirs(home, mode=0o700, exist_ok=True)
@@ -353,15 +361,31 @@ def emit(result, nonce):
     sys.stdout.buffer.flush()
 
 
+def sweep():
+    """Kill every process this UID can signal, except PID 1 and ourselves.
+
+    Used between session calls so a daemon started by one call can't keep
+    running into the next. kill(-1) spares the caller and the namespace's
+    init, so the idle runner and this process survive. Only safe inside the
+    sandbox pod, where every process of this UID belongs to the sandbox.
+    """
+    try:
+        os.kill(-1, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def cmd_run(argv):
     make_undumpable()
-    nbytes, workdir = None, "/tmp/work"
+    nbytes, workdir, do_sweep = None, "/tmp/work", False
     it = iter(argv)
     for a in it:
         if a == "--nbytes":
             nbytes = int(next(it))
         elif a == "--workdir":
             workdir = next(it)
+        elif a == "--sweep":
+            do_sweep = True
     nonce = "-"
     try:
         if nbytes is None or nbytes <= 0 or nbytes > 64 << 20:
@@ -376,6 +400,8 @@ def cmd_run(argv):
     except Exception as e:  # report instead of dying silently
         result = {"v": PROTOCOL_VERSION, "error": "runner failure: %s: %s" % (type(e).__name__, e)}
     emit(result, nonce)
+    if do_sweep:
+        sweep()
 
 
 def main():

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import base64
 import os
+import secrets
 import sys
 
 try:  # mcp >= 2.0
@@ -41,7 +42,16 @@ unless a network profile allows it (see list_network_profiles). Files written to
 back with security findings, stop and tell the user what happened.
 """
 
-_state = {"quarantined": None, "threshold": "high"}
+_state = {
+    "quarantined": None,
+    "threshold": "high",
+    # Every call from this MCP process carries this label, so the server can
+    # quarantine "this agent" (scope label:agent_session) and not just one call.
+    "agent_session": secrets.token_hex(8),
+    "stateful": False,
+    "session_id": None,
+    "session_network": None,
+}
 
 
 def _client() -> AsyncClient:
@@ -88,10 +98,28 @@ def build_server(host: str = "127.0.0.1", port: int = 8000):
             return {"status": "refused", "error": "sandbox session quarantined after a high-risk call "
                     f"({_state['quarantined']}). A human needs to review it before more code can run."}
         c = _client()
+        labels = {"client": "mcp", "agent_session": _state["agent_session"]}
         try:
-            r = await c.run(code, language, files=files, timeout=timeout_seconds, network=network_profile,
-                            labels={"client": "mcp"})
+            if _state["stateful"]:
+                # One sandbox for the whole conversation: files persist between tool calls.
+                if _state["session_id"] and _state["session_network"] != network_profile:
+                    await c.close_session(_state["session_id"])
+                    _state["session_id"] = None
+                if not _state["session_id"]:
+                    _state["session_id"] = await c.open_session(network=network_profile, labels=labels)
+                    _state["session_network"] = network_profile
+                r = await c.run_in_session(_state["session_id"], code, language, files=files,
+                                           timeout=timeout_seconds)
+            else:
+                r = await c.run(code, language, files=files, timeout=timeout_seconds, network=network_profile,
+                                labels=labels)
         except SandboxError as e:
+            if e.status == 423:
+                _state["quarantined"] = e.message
+                return {"status": "refused", "error": f"the sandbox server quarantined this agent: {e.message}. "
+                        "Tell the user; a human has to release it."}
+            if e.status == 409:  # session ended (expired, call limit, or a risky call)
+                _state["session_id"] = None
             return {"status": "error", "error": e.message}
         finally:
             await c.aclose()
@@ -123,6 +151,20 @@ def build_server(host: str = "127.0.0.1", port: int = 8000):
         return await _run(command, "bash", None, timeout_seconds, network_profile)
 
     @mcp.tool()
+    async def reset_sandbox() -> dict:
+        """Throw away the current sandbox (files and installed packages) and start clean on the next call.
+        Only meaningful when the server runs with --stateful."""
+        if not _state["session_id"]:
+            return {"status": "ok", "note": "no sandbox was open"}
+        c = _client()
+        try:
+            await c.close_session(_state["session_id"])
+        finally:
+            await c.aclose()
+        _state["session_id"] = None
+        return {"status": "ok", "note": "sandbox discarded"}
+
+    @mcp.tool()
     async def list_network_profiles() -> list[dict]:
         """List the network profiles code can run under (which domains each one allows)."""
         c = _client()
@@ -150,8 +192,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--quarantine-on", choices=["off", "medium", "high", "critical"], default="high",
                     help="lock the session after a call at or above this risk")
+    ap.add_argument("--stateful", action="store_true",
+                    help="keep one sandbox across tool calls (files and installed packages persist)")
     args = ap.parse_args(argv)
     _state["threshold"] = None if args.quarantine_on == "off" else args.quarantine_on
+    _state["stateful"] = args.stateful
     server = build_server(args.host, args.port)
     if _V2 and args.transport != "stdio":
         server.run(transport=args.transport, host=args.host, port=args.port)

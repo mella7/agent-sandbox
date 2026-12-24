@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,10 +16,15 @@ SEVERITY = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "critical": 
 
 
 class SandboxError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, detail: Any = None):
         super().__init__(f"{status}: {message}")
         self.status = status
         self.message = message
+        self.detail = detail
+
+    @property
+    def quarantined(self) -> bool:
+        return self.status == 423
 
 
 @dataclass
@@ -50,6 +57,9 @@ class Result:
     pod: str | None
     warm: bool
     error: str | None
+    session_id: str | None = None
+    quarantined: list[str] = field(default_factory=list)
+    receipt: dict | None = None
     raw: dict = field(repr=False, default_factory=dict)
 
     @classmethod
@@ -63,7 +73,8 @@ class Result:
             audit_coverage=d.get("audit_coverage") or {},
             findings=[Finding(**f) for f in d.get("findings") or []], risk=d.get("risk", "none"),
             timings=d.get("timings") or {}, runtime=d.get("runtime", ""), network_profile=d.get("network_profile", ""),
-            pod=d.get("pod"), warm=d.get("warm", False), error=d.get("error"), raw=d,
+            pod=d.get("pod"), warm=d.get("warm", False), error=d.get("error"), session_id=d.get("session_id"),
+            quarantined=d.get("quarantined") or [], receipt=d.get("receipt"), raw=d,
         )
 
     @property
@@ -122,10 +133,50 @@ def _body(code, language, files, stdin, env, timeout, network, runtime, image, w
 def _raise(resp: httpx.Response) -> None:
     if resp.status_code >= 400:
         try:
-            msg = resp.json().get("detail", resp.text)
+            detail = resp.json().get("detail", resp.text)
         except ValueError:
-            msg = resp.text
-        raise SandboxError(resp.status_code, str(msg))
+            detail = resp.text
+        msg = detail.get("message", str(detail)) if isinstance(detail, dict) else str(detail)
+        raise SandboxError(resp.status_code, msg, detail)
+
+
+# ------------------------------------------------------------------- receipts
+
+def _canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _sha(data: bytes | str) -> str:
+    return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()
+
+
+def verify_receipt(receipt: dict, public_key: str) -> bool:
+    """Check an Ed25519 receipt signature offline. public_key: base64 raw key from /v1/receipts/keys."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key))
+    try:
+        pub.verify(base64.b64decode(receipt["signature"]), _canonical(receipt["payload"]))
+        return True
+    except Exception:
+        return False
+
+
+def receipt_mismatches(result: Result) -> list[str]:
+    """Fields of a result that don't match what its receipt says (empty list = consistent)."""
+    if not result.receipt:
+        return ["no receipt"]
+    p = result.receipt["payload"]
+    bad = []
+    checks = {
+        "call_id": result.call_id, "status": result.status, "exit_code": result.exit_code, "risk": result.risk,
+        "stdout_sha256": _sha(result.stdout), "stderr_sha256": _sha(result.stderr),
+        "audit_sha256": _sha(_canonical(result.audit)),
+        "outputs_sha256": {k: _sha(v) for k, v in sorted(result.files.items())},
+    }
+    for k, v in checks.items():
+        if p.get(k) != v:
+            bad.append(k)
+    return bad
 
 
 class Client:
@@ -169,8 +220,88 @@ class Client:
         _raise(resp)
         return resp.json()["audit"]
 
+    def session(self, *, runtime: str | None = None, network: str | None = None, image: str | None = None,
+                ttl: int | None = None, labels: dict | None = None) -> Session:
+        """Open a sandbox that keeps its /tmp across calls. Use as a context manager."""
+        body = {"labels": labels or {}}
+        for k, v in (("runtime", runtime), ("network_profile", network), ("image", image), ("ttl_seconds", ttl)):
+            if v is not None:
+                body[k] = v
+        resp = self._http.post("/v1/sessions", json=body)
+        _raise(resp)
+        return Session(self, resp.json())
+
+    def calls(self, min_risk: str | None = None, limit: int = 50, session_id: str | None = None) -> list[dict]:
+        params = {"limit": limit, **({"min_risk": min_risk} if min_risk else {}),
+                  **({"session_id": session_id} if session_id else {})}
+        resp = self._http.get("/v1/calls", params=params)
+        _raise(resp)
+        return resp.json()
+
+    def call(self, call_id: str) -> dict:
+        resp = self._http.get(f"/v1/calls/{call_id}")
+        _raise(resp)
+        return resp.json()
+
+    def receipt_keys(self) -> list[dict]:
+        resp = self._http.get("/v1/receipts/keys")
+        _raise(resp)
+        return resp.json()
+
+    def verify(self, result: Result | dict) -> tuple[bool, list[str]]:
+        """Verify a result's receipt locally: signature with the server's public key, and contents."""
+        r = result if isinstance(result, Result) else Result.from_json(result)
+        if not r.receipt:
+            return False, ["no receipt"]
+        keys = {k["key_id"]: k for k in self.receipt_keys()}
+        key = keys.get(r.receipt.get("key_id"))
+        if key is None:
+            return False, [f"unknown signing key {r.receipt.get('key_id')}"]
+        problems = receipt_mismatches(r)
+        if not verify_receipt(r.receipt, key["public_key"]):
+            problems.insert(0, "signature")
+        return not problems, problems
+
+    def _post_session(self, sid: str, body: dict) -> Result:
+        resp = self._http.post(f"/v1/sessions/{sid}/execute", json=body)
+        _raise(resp)
+        return Result.from_json(resp.json())
+
+    def _delete_session(self, sid: str) -> dict:
+        resp = self._http.delete(f"/v1/sessions/{sid}")
+        if resp.status_code == 404:
+            return {}
+        _raise(resp)
+        return resp.json()
+
     def close(self) -> None:
         self._http.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class Session:
+    """A sandbox kept across calls. Files in the working directory persist; processes don't."""
+
+    def __init__(self, client: Client, info: dict):
+        self._c = client
+        self.info = info
+        self.id = info["session_id"]
+
+    def run(self, code: str, language: str = "python", *, files=None, stdin=None, env=None,
+            timeout: float | None = None, labels: dict | None = None) -> Result:
+        body = _body(code, language, files, stdin, env, timeout, None, None, None, None, labels)
+        return self._c._post_session(self.id, body)
+
+    def shell(self, command: str, **kw) -> Result:
+        return self.run(command, language="bash", **kw)
+
+    def close(self) -> dict:
+        return self._c._delete_session(self.id)
 
     def __enter__(self):
         return self
@@ -208,6 +339,28 @@ class AsyncClient:
         resp = await self._http.get(f"/v1/calls/{call_id}/audit")
         _raise(resp)
         return resp.json()["audit"]
+
+    async def open_session(self, *, runtime: str | None = None, network: str | None = None,
+                           ttl: int | None = None, labels: dict | None = None) -> str:
+        body = {"labels": labels or {}}
+        for k, v in (("runtime", runtime), ("network_profile", network), ("ttl_seconds", ttl)):
+            if v is not None:
+                body[k] = v
+        resp = await self._http.post("/v1/sessions", json=body)
+        _raise(resp)
+        return resp.json()["session_id"]
+
+    async def run_in_session(self, session_id: str, code: str, language: str = "python", *, files=None,
+                             timeout: float | None = None, labels: dict | None = None) -> Result:
+        body = _body(code, language, files, None, None, timeout, None, None, None, None, labels)
+        resp = await self._http.post(f"/v1/sessions/{session_id}/execute", json=body)
+        _raise(resp)
+        return Result.from_json(resp.json())
+
+    async def close_session(self, session_id: str) -> None:
+        resp = await self._http.delete(f"/v1/sessions/{session_id}")
+        if resp.status_code not in (200, 404):
+            _raise(resp)
 
     async def aclose(self) -> None:
         await self._http.aclose()

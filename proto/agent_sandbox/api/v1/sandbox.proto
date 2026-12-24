@@ -9,6 +9,11 @@ service Sandbox {
   rpc ListRuntimes(ListRuntimesRequest) returns (ListRuntimesResponse);
   rpc ListNetworkProfiles(ListNetworkProfilesRequest) returns (ListNetworkProfilesResponse);
   rpc GetCallAudit(GetCallAuditRequest) returns (GetCallAuditResponse);
+
+  // Sessions (v2): one sandbox kept across calls, each call audited on its own.
+  rpc CreateSession(CreateSessionRequest) returns (SessionInfo);
+  rpc ExecuteInSession(ExecuteInSessionRequest) returns (ExecuteResponse);
+  rpc DeleteSession(DeleteSessionRequest) returns (SessionInfo);
 }
 
 message ExecuteRequest {
@@ -109,6 +114,39 @@ message ExecuteResponse {
   string pod = 20;
   bool warm = 21;
   string error = 22;
+  string session_id = 23;
+  repeated string quarantined = 24;     // scopes this call put into quarantine
+  string receipt_json = 25;             // signed receipt, canonical JSON; verify with the HTTP /v1/receipts/keys
+}
+
+message CreateSessionRequest {
+  string runtime = 1;
+  string network_profile = 2;
+  string image = 3;
+  int32 ttl_seconds = 4;
+  map<string, string> labels = 5;
+}
+
+message SessionInfo {
+  string session_id = 1;
+  string runtime = 2;
+  string network_profile = 3;
+  string image = 4;
+  string pod = 5;
+  double created_at = 6;
+  double expires_at = 7;
+  int32 calls = 8;
+  string state = 9;
+  string closed_reason = 10;
+}
+
+message ExecuteInSessionRequest {
+  string session_id = 1;
+  ExecuteRequest request = 2;
+}
+
+message DeleteSessionRequest {
+  string session_id = 1;
 }
 
 message ListRuntimesRequest {}

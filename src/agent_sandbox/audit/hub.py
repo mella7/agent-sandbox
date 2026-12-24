@@ -44,6 +44,7 @@ class CallTrack:
     call_id: str
     pod: str
     since: float | None  # wall clock; None means "everything from this pod"
+    slack: float = 1.0   # allowed clock skew between node and server
     events: list[AuditEvent] = field(default_factory=list)
     dropped: int = 0
     finished: bool = False
@@ -54,7 +55,9 @@ class AuditHub:
     def __init__(self, max_events_per_call: int = 2000, recent_calls: int = 500, orphan_ttl: float = 120):
         self.max_events = max_events_per_call
         self._lock = threading.Condition()
-        self._by_pod: dict[str, CallTrack] = {}
+        # A one-shot pod has one track. A session pod has one per call, in
+        # order; an event goes to the latest call that had started by then.
+        self._by_pod: dict[str, list[CallTrack]] = {}
         self._calls: collections.OrderedDict[str, CallTrack] = collections.OrderedDict()
         self._recent = recent_calls
         # Events for pods nobody has claimed yet (warm pods, or a race where
@@ -82,19 +85,30 @@ class AuditHub:
             return
         self.stats[f"{ev.source}.{ev.kind}"] += 1
         with self._lock:
-            track = self._by_pod.get(ev.pod)
-            if track is None:
+            tracks = self._by_pod.get(ev.pod)
+            if not tracks:
                 q = self._orphans[ev.pod]
                 q.append((time.time(), ev))
                 return
-            self._append(track, ev)
+            self._append(self._route(tracks, ev), ev)
             self._lock.notify_all()
+
+    @staticmethod
+    def _route(tracks: list[CallTrack], ev: AuditEvent) -> CallTrack:
+        if len(tracks) == 1:
+            return tracks[0]
+        t = parse_time(ev.time)
+        if t is None:
+            return tracks[-1]
+        for track in reversed(tracks):
+            if track.since is None or t >= track.since - track.slack:
+                return track
+        return tracks[0]
 
     def _append(self, track: CallTrack, ev: AuditEvent) -> None:
         if track.since is not None:
             t = parse_time(ev.time)
-            # 1s of slack for clock skew between node and server.
-            if t is not None and t < track.since - 1.0:
+            if t is not None and t < track.since - track.slack:
                 return
         if ev.kind == "exit" and ev.args and "runner.py run" in ev.args:
             track.saw_runner_exit = True
@@ -105,14 +119,20 @@ class AuditHub:
 
     # ------------------------------------------------------------ per call
 
-    def begin(self, pod: str, call_id: str, since: float | None) -> None:
+    def begin(self, pod: str, call_id: str, since: float | None, slack: float = 1.0) -> None:
         with self._lock:
-            track = CallTrack(call_id=call_id, pod=pod, since=since)
-            self._by_pod[pod] = track
+            track = CallTrack(call_id=call_id, pod=pod, since=since, slack=slack)
+            tracks = self._by_pod.setdefault(pod, [])
+            tracks.append(track)
+            del tracks[:-64]  # long sessions: keep routing state bounded
             self._calls[call_id] = track
             while len(self._calls) > self._recent:
                 _, old = self._calls.popitem(last=False)
-                self._by_pod.pop(old.pod, None)
+                rest = [t for t in self._by_pod.get(old.pod, []) if t is not old]
+                if rest:
+                    self._by_pod[old.pod] = rest
+                else:
+                    self._by_pod.pop(old.pod, None)
             for _, ev in self._orphans.pop(pod, ()):
                 self._append(track, ev)
             self._gc_orphans()

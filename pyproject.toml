@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-sandbox"
-version = "0.1.0"
+version = "0.2.0"
 description = "Run AI agent code in short-lived, isolated Kubernetes pods with a kernel-level audit trail"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -19,6 +19,7 @@ dependencies = [
   "grpcio>=1.85",
   "protobuf>=7.35",
   "prometheus-client>=0.20",
+  "cryptography>=42",
 ]
 
 [project.optional-dependencies]
@@ -31,12 +32,12 @@ agent-sandbox-server = "agent_sandbox.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-agent_sandbox = ["runner.py"]
+agent_sandbox = ["ui/*.html"]
 
 [tool.ruff]
 line-length = 110
 target-version = "py311"
-extend-exclude = ["src/agent_sandbox/api/v1/*_pb2*.py"]
+extend-exclude = ["src/agent_sandbox/api/v1/*_pb2*.py", "src/agent_sandbox/api/v1/*.pyi"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

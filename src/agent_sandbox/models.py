@@ -102,6 +102,53 @@ class ExecuteResult(BaseModel):
     pod: str | None = None
     warm: bool = False
     error: str | None = None
+    session_id: str | None = None
+    # Scopes this call put into quarantine (see THREAT_MODEL.md).
+    quarantined: list[str] = []
+    # Ed25519-signed record of the call; verify with GET /v1/receipts/keys.
+    receipt: dict | None = None
+
+
+class SessionCreate(BaseModel):
+    runtime: str | None = None
+    network_profile: str | None = None
+    image: str | None = None
+    ttl_seconds: int | None = None
+    labels: dict[str, str] = {}
+
+
+class SessionInfo(BaseModel):
+    session_id: str
+    runtime: str
+    network_profile: str
+    image: str
+    pod: str | None
+    created_at: float
+    expires_at: float
+    last_used_at: float
+    calls: int
+    state: Literal["ready", "busy", "closed", "quarantined"]
+    labels: dict[str, str] = {}
+    closed_reason: str | None = None
+
+
+class CallSummary(BaseModel):
+    call_id: str
+    time: str
+    principal: str
+    session_id: str | None
+    labels: dict[str, str]
+    language: str
+    code_preview: str
+    runtime: str
+    network_profile: str
+    status: str
+    exit_code: int | None
+    risk: str
+    findings: list[str]
+    audit_events: int
+    total_ms: float
+    quarantined: list[str] = []
 
 
 class RuntimeInfo(BaseModel):

@@ -131,6 +131,54 @@ class AuditConfig(BaseModel):
     ]
 
 
+class SessionConfig(BaseModel):
+    enabled: bool = True
+    default_ttl_seconds: int = 600
+    max_ttl_seconds: int = 3600
+    idle_timeout_seconds: int = 300
+    max_calls: int = 200
+    max_per_principal: int = 4
+    # End the session (and delete its pod) after a call at or above this risk.
+    terminate_on_risk: Literal["medium", "high", "critical"] | None = "high"
+
+
+class Policy(BaseModel):
+    """What one API key may do. None means "no extra restriction"."""
+    runtimes: list[str] | None = None
+    network_profiles: list[str] | None = None
+    images: list[str] | None = None
+    max_timeout_seconds: float | None = None
+    max_concurrency: int | None = None
+    rate_per_minute: int | None = None
+    sessions: bool = True
+    admin: bool = False
+
+
+class QuarantineConfig(BaseModel):
+    # After a call at or above this risk, refuse further calls in the same scope.
+    on: Literal["medium", "high", "critical"] | None = "high"
+    # session: the session the call ran in. label:<key>: calls carrying the
+    # same value for that label, e.g. label:agent_session. principal: the key.
+    scopes: list[str] = ["session", "label:agent_session"]
+    duration_seconds: int = 3600
+
+
+class ReceiptConfig(BaseModel):
+    enabled: bool = True
+    # PEM Ed25519 private key (PKCS8). Without one, an ephemeral key is made at
+    # start-up: receipts still verify, but only against this process's key.
+    key_file: str | None = "/etc/agent-sandbox/receipts/private.pem"
+
+
+class AlertSink(BaseModel):
+    name: str
+    url: str
+    min_risk: Literal["low", "medium", "high", "critical"] = "high"
+    format: Literal["json", "slack"] = "json"
+    # Env var holding an HMAC secret; adds X-Agent-Sandbox-Signature: sha256=<hex>.
+    secret_env: str | None = None
+
+
 class Config(BaseModel):
     backend: Literal["kubernetes", "local"] = "kubernetes"
     sandbox_namespace: str = "agent-sandbox-pods"
@@ -167,6 +215,17 @@ class Config(BaseModel):
     grpc_port: int = 9090
     sandbox_node_selector: dict[str, str] = {}
     sandbox_tolerations: list[dict] = []
+    sessions: SessionConfig = SessionConfig()
+    # Per API key name; "*" applies to keys without their own entry.
+    policies: dict[str, Policy] = {}
+    quarantine: QuarantineConfig = QuarantineConfig()
+    receipts: ReceiptConfig = ReceiptConfig()
+    alerts: list[AlertSink] = []
+    # Public base URL of the web UI, used for links in alerts.
+    public_url: str | None = None
+
+    def policy(self, principal: str) -> Policy:
+        return self.policies.get(principal) or self.policies.get("*") or Policy()
 
     @field_validator("uid_range")
     @classmethod

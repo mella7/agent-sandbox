@@ -1,11 +1,9 @@
-from collections.abc import Iterable as _Iterable
-from collections.abc import Mapping as _Mapping
-from typing import ClassVar as _ClassVar
-
-from google.protobuf import descriptor as _descriptor
-from google.protobuf import message as _message
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Iterable as _Iterable, Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
@@ -24,21 +22,21 @@ class ExecuteRequest(_message.Message):
         VALUE_FIELD_NUMBER: _ClassVar[int]
         key: str
         value: bytes
-        def __init__(self, key: str | None = ..., value: bytes | None = ...) -> None: ...
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[bytes] = ...) -> None: ...
     class EnvEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
         VALUE_FIELD_NUMBER: _ClassVar[int]
         key: str
         value: str
-        def __init__(self, key: str | None = ..., value: str | None = ...) -> None: ...
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     class LabelsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
         VALUE_FIELD_NUMBER: _ClassVar[int]
         key: str
         value: str
-        def __init__(self, key: str | None = ..., value: str | None = ...) -> None: ...
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
@@ -61,7 +59,7 @@ class ExecuteRequest(_message.Message):
     image: str
     warm: WarmMode
     labels: _containers.ScalarMap[str, str]
-    def __init__(self, language: str | None = ..., code: str | None = ..., files: _Mapping[str, bytes] | None = ..., stdin: bytes | None = ..., env: _Mapping[str, str] | None = ..., timeout_seconds: float | None = ..., network_profile: str | None = ..., runtime: str | None = ..., image: str | None = ..., warm: WarmMode | str | None = ..., labels: _Mapping[str, str] | None = ...) -> None: ...
+    def __init__(self, language: _Optional[str] = ..., code: _Optional[str] = ..., files: _Optional[_Mapping[str, bytes]] = ..., stdin: _Optional[bytes] = ..., env: _Optional[_Mapping[str, str]] = ..., timeout_seconds: _Optional[float] = ..., network_profile: _Optional[str] = ..., runtime: _Optional[str] = ..., image: _Optional[str] = ..., warm: _Optional[_Union[WarmMode, str]] = ..., labels: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class AuditEvent(_message.Message):
     __slots__ = ("time", "source", "kind", "pod", "pid", "uid", "binary", "args", "path", "flags", "dest_ip", "dest_port", "dest_name", "protocol", "verdict", "signal", "syscall", "retval", "has_retval", "errno", "policy", "detail")
@@ -109,7 +107,7 @@ class AuditEvent(_message.Message):
     errno: str
     policy: str
     detail: str
-    def __init__(self, time: str | None = ..., source: str | None = ..., kind: str | None = ..., pod: str | None = ..., pid: int | None = ..., uid: int | None = ..., binary: str | None = ..., args: str | None = ..., path: str | None = ..., flags: str | None = ..., dest_ip: str | None = ..., dest_port: int | None = ..., dest_name: str | None = ..., protocol: str | None = ..., verdict: str | None = ..., signal: str | None = ..., syscall: str | None = ..., retval: int | None = ..., has_retval: bool | None = ..., errno: str | None = ..., policy: str | None = ..., detail: str | None = ...) -> None: ...
+    def __init__(self, time: _Optional[str] = ..., source: _Optional[str] = ..., kind: _Optional[str] = ..., pod: _Optional[str] = ..., pid: _Optional[int] = ..., uid: _Optional[int] = ..., binary: _Optional[str] = ..., args: _Optional[str] = ..., path: _Optional[str] = ..., flags: _Optional[str] = ..., dest_ip: _Optional[str] = ..., dest_port: _Optional[int] = ..., dest_name: _Optional[str] = ..., protocol: _Optional[str] = ..., verdict: _Optional[str] = ..., signal: _Optional[str] = ..., syscall: _Optional[str] = ..., retval: _Optional[int] = ..., has_retval: _Optional[bool] = ..., errno: _Optional[str] = ..., policy: _Optional[str] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Finding(_message.Message):
     __slots__ = ("rule", "severity", "summary", "events")
@@ -121,7 +119,7 @@ class Finding(_message.Message):
     severity: str
     summary: str
     events: _containers.RepeatedScalarFieldContainer[int]
-    def __init__(self, rule: str | None = ..., severity: str | None = ..., summary: str | None = ..., events: _Iterable[int] | None = ...) -> None: ...
+    def __init__(self, rule: _Optional[str] = ..., severity: _Optional[str] = ..., summary: _Optional[str] = ..., events: _Optional[_Iterable[int]] = ...) -> None: ...
 
 class Timings(_message.Message):
     __slots__ = ("queue_ms", "acquire_ms", "pod_ready_ms", "exec_ms", "in_pod_exec_ms", "cleanup_ms", "audit_settle_ms", "total_ms")
@@ -141,7 +139,7 @@ class Timings(_message.Message):
     cleanup_ms: float
     audit_settle_ms: float
     total_ms: float
-    def __init__(self, queue_ms: float | None = ..., acquire_ms: float | None = ..., pod_ready_ms: float | None = ..., exec_ms: float | None = ..., in_pod_exec_ms: float | None = ..., cleanup_ms: float | None = ..., audit_settle_ms: float | None = ..., total_ms: float | None = ...) -> None: ...
+    def __init__(self, queue_ms: _Optional[float] = ..., acquire_ms: _Optional[float] = ..., pod_ready_ms: _Optional[float] = ..., exec_ms: _Optional[float] = ..., in_pod_exec_ms: _Optional[float] = ..., cleanup_ms: _Optional[float] = ..., audit_settle_ms: _Optional[float] = ..., total_ms: _Optional[float] = ...) -> None: ...
 
 class AuditCoverage(_message.Message):
     __slots__ = ("sources", "process", "file", "network", "note")
@@ -155,7 +153,7 @@ class AuditCoverage(_message.Message):
     file: bool
     network: bool
     note: str
-    def __init__(self, sources: _Iterable[str] | None = ..., process: bool | None = ..., file: bool | None = ..., network: bool | None = ..., note: str | None = ...) -> None: ...
+    def __init__(self, sources: _Optional[_Iterable[str]] = ..., process: _Optional[bool] = ..., file: _Optional[bool] = ..., network: _Optional[bool] = ..., note: _Optional[str] = ...) -> None: ...
 
 class SkippedOutput(_message.Message):
     __slots__ = ("path", "reason")
@@ -163,17 +161,17 @@ class SkippedOutput(_message.Message):
     REASON_FIELD_NUMBER: _ClassVar[int]
     path: str
     reason: str
-    def __init__(self, path: str | None = ..., reason: str | None = ...) -> None: ...
+    def __init__(self, path: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class ExecuteResponse(_message.Message):
-    __slots__ = ("call_id", "status", "exit_code", "has_exit_code", "signal", "stdout", "stderr", "stdout_truncated", "stderr_truncated", "output_files", "skipped_outputs", "audit", "audit_dropped", "audit_coverage", "findings", "risk", "timings", "runtime", "network_profile", "pod", "warm", "error")
+    __slots__ = ("call_id", "status", "exit_code", "has_exit_code", "signal", "stdout", "stderr", "stdout_truncated", "stderr_truncated", "output_files", "skipped_outputs", "audit", "audit_dropped", "audit_coverage", "findings", "risk", "timings", "runtime", "network_profile", "pod", "warm", "error", "session_id", "quarantined", "receipt_json")
     class OutputFilesEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
         VALUE_FIELD_NUMBER: _ClassVar[int]
         key: str
         value: bytes
-        def __init__(self, key: str | None = ..., value: bytes | None = ...) -> None: ...
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[bytes] = ...) -> None: ...
     CALL_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
@@ -196,6 +194,9 @@ class ExecuteResponse(_message.Message):
     POD_FIELD_NUMBER: _ClassVar[int]
     WARM_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    QUARANTINED_FIELD_NUMBER: _ClassVar[int]
+    RECEIPT_JSON_FIELD_NUMBER: _ClassVar[int]
     call_id: str
     status: str
     exit_code: int
@@ -218,7 +219,69 @@ class ExecuteResponse(_message.Message):
     pod: str
     warm: bool
     error: str
-    def __init__(self, call_id: str | None = ..., status: str | None = ..., exit_code: int | None = ..., has_exit_code: bool | None = ..., signal: str | None = ..., stdout: str | None = ..., stderr: str | None = ..., stdout_truncated: bool | None = ..., stderr_truncated: bool | None = ..., output_files: _Mapping[str, bytes] | None = ..., skipped_outputs: _Iterable[SkippedOutput | _Mapping] | None = ..., audit: _Iterable[AuditEvent | _Mapping] | None = ..., audit_dropped: int | None = ..., audit_coverage: AuditCoverage | _Mapping | None = ..., findings: _Iterable[Finding | _Mapping] | None = ..., risk: str | None = ..., timings: Timings | _Mapping | None = ..., runtime: str | None = ..., network_profile: str | None = ..., pod: str | None = ..., warm: bool | None = ..., error: str | None = ...) -> None: ...
+    session_id: str
+    quarantined: _containers.RepeatedScalarFieldContainer[str]
+    receipt_json: str
+    def __init__(self, call_id: _Optional[str] = ..., status: _Optional[str] = ..., exit_code: _Optional[int] = ..., has_exit_code: _Optional[bool] = ..., signal: _Optional[str] = ..., stdout: _Optional[str] = ..., stderr: _Optional[str] = ..., stdout_truncated: _Optional[bool] = ..., stderr_truncated: _Optional[bool] = ..., output_files: _Optional[_Mapping[str, bytes]] = ..., skipped_outputs: _Optional[_Iterable[_Union[SkippedOutput, _Mapping]]] = ..., audit: _Optional[_Iterable[_Union[AuditEvent, _Mapping]]] = ..., audit_dropped: _Optional[int] = ..., audit_coverage: _Optional[_Union[AuditCoverage, _Mapping]] = ..., findings: _Optional[_Iterable[_Union[Finding, _Mapping]]] = ..., risk: _Optional[str] = ..., timings: _Optional[_Union[Timings, _Mapping]] = ..., runtime: _Optional[str] = ..., network_profile: _Optional[str] = ..., pod: _Optional[str] = ..., warm: _Optional[bool] = ..., error: _Optional[str] = ..., session_id: _Optional[str] = ..., quarantined: _Optional[_Iterable[str]] = ..., receipt_json: _Optional[str] = ...) -> None: ...
+
+class CreateSessionRequest(_message.Message):
+    __slots__ = ("runtime", "network_profile", "image", "ttl_seconds", "labels")
+    class LabelsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    RUNTIME_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_PROFILE_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_FIELD_NUMBER: _ClassVar[int]
+    TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    LABELS_FIELD_NUMBER: _ClassVar[int]
+    runtime: str
+    network_profile: str
+    image: str
+    ttl_seconds: int
+    labels: _containers.ScalarMap[str, str]
+    def __init__(self, runtime: _Optional[str] = ..., network_profile: _Optional[str] = ..., image: _Optional[str] = ..., ttl_seconds: _Optional[int] = ..., labels: _Optional[_Mapping[str, str]] = ...) -> None: ...
+
+class SessionInfo(_message.Message):
+    __slots__ = ("session_id", "runtime", "network_profile", "image", "pod", "created_at", "expires_at", "calls", "state", "closed_reason")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    RUNTIME_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_PROFILE_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_FIELD_NUMBER: _ClassVar[int]
+    POD_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    CALLS_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_REASON_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    runtime: str
+    network_profile: str
+    image: str
+    pod: str
+    created_at: float
+    expires_at: float
+    calls: int
+    state: str
+    closed_reason: str
+    def __init__(self, session_id: _Optional[str] = ..., runtime: _Optional[str] = ..., network_profile: _Optional[str] = ..., image: _Optional[str] = ..., pod: _Optional[str] = ..., created_at: _Optional[float] = ..., expires_at: _Optional[float] = ..., calls: _Optional[int] = ..., state: _Optional[str] = ..., closed_reason: _Optional[str] = ...) -> None: ...
+
+class ExecuteInSessionRequest(_message.Message):
+    __slots__ = ("session_id", "request")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    request: ExecuteRequest
+    def __init__(self, session_id: _Optional[str] = ..., request: _Optional[_Union[ExecuteRequest, _Mapping]] = ...) -> None: ...
+
+class DeleteSessionRequest(_message.Message):
+    __slots__ = ("session_id",)
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    def __init__(self, session_id: _Optional[str] = ...) -> None: ...
 
 class ListRuntimesRequest(_message.Message):
     __slots__ = ()
@@ -236,13 +299,13 @@ class RuntimeInfo(_message.Message):
     description: str
     audit_coverage: AuditCoverage
     warm_pools: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, name: str | None = ..., runtime_class: str | None = ..., description: str | None = ..., audit_coverage: AuditCoverage | _Mapping | None = ..., warm_pools: _Iterable[str] | None = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., runtime_class: _Optional[str] = ..., description: _Optional[str] = ..., audit_coverage: _Optional[_Union[AuditCoverage, _Mapping]] = ..., warm_pools: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListRuntimesResponse(_message.Message):
     __slots__ = ("runtimes",)
     RUNTIMES_FIELD_NUMBER: _ClassVar[int]
     runtimes: _containers.RepeatedCompositeFieldContainer[RuntimeInfo]
-    def __init__(self, runtimes: _Iterable[RuntimeInfo | _Mapping] | None = ...) -> None: ...
+    def __init__(self, runtimes: _Optional[_Iterable[_Union[RuntimeInfo, _Mapping]]] = ...) -> None: ...
 
 class ListNetworkProfilesRequest(_message.Message):
     __slots__ = ()
@@ -258,19 +321,19 @@ class NetworkProfile(_message.Message):
     description: str
     dns: bool
     allowed_fqdns: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, name: str | None = ..., description: str | None = ..., dns: bool | None = ..., allowed_fqdns: _Iterable[str] | None = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ..., dns: _Optional[bool] = ..., allowed_fqdns: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListNetworkProfilesResponse(_message.Message):
     __slots__ = ("profiles",)
     PROFILES_FIELD_NUMBER: _ClassVar[int]
     profiles: _containers.RepeatedCompositeFieldContainer[NetworkProfile]
-    def __init__(self, profiles: _Iterable[NetworkProfile | _Mapping] | None = ...) -> None: ...
+    def __init__(self, profiles: _Optional[_Iterable[_Union[NetworkProfile, _Mapping]]] = ...) -> None: ...
 
 class GetCallAuditRequest(_message.Message):
     __slots__ = ("call_id",)
     CALL_ID_FIELD_NUMBER: _ClassVar[int]
     call_id: str
-    def __init__(self, call_id: str | None = ...) -> None: ...
+    def __init__(self, call_id: _Optional[str] = ...) -> None: ...
 
 class GetCallAuditResponse(_message.Message):
     __slots__ = ("audit", "audit_dropped")
@@ -278,4 +341,4 @@ class GetCallAuditResponse(_message.Message):
     AUDIT_DROPPED_FIELD_NUMBER: _ClassVar[int]
     audit: _containers.RepeatedCompositeFieldContainer[AuditEvent]
     audit_dropped: int
-    def __init__(self, audit: _Iterable[AuditEvent | _Mapping] | None = ..., audit_dropped: int | None = ...) -> None: ...
+    def __init__(self, audit: _Optional[_Iterable[_Union[AuditEvent, _Mapping]]] = ..., audit_dropped: _Optional[int] = ...) -> None: ...
