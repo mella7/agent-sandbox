@@ -1,12 +1,13 @@
 # Escape-test image: the runtime image plus deliberately dangerous bits the
 # attacks need, so a "blocked" result means a defence held, not that the
 # target was missing. Only used in CI; never list it in production values.
+# (An ARG used in a FROM line must be declared before the first FROM.)
+ARG RUNTIME_IMAGE=ghcr.io/mella7/agent-sandbox-runtime:0.1.0
 FROM debian:trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY images/escape-test/suid-probe.c /src/suid-probe.c
 RUN gcc -O2 -static -o /suid-probe /src/suid-probe.c
 
-ARG RUNTIME_IMAGE=ghcr.io/mella7/agent-sandbox-runtime:0.1.0
 FROM ${RUNTIME_IMAGE}
 USER 0
 # A setuid-root binary. With no_new_privs (allowPrivilegeEscalation: false)

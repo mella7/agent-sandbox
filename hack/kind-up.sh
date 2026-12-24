@@ -20,24 +20,30 @@ log() { printf '\n==> %s\n' "$*"; }
 
 if ! kind get clusters | grep -qx "$CLUSTER"; then
   log "creating kind cluster $CLUSTER"
-  kind create cluster --name "$CLUSTER" --config deploy/kind/kind-config.yaml --wait 0s
+  config=deploy/kind/kind-config.yaml
+  # SINGLE_NODE=1: one node for small machines (8 GB laptops)
+  [[ "${SINGLE_NODE:-0}" == "1" ]] && config=deploy/kind/kind-config-single.yaml
+  kind create cluster --name "$CLUSTER" --config "$config" --wait 0s
 fi
 
 log "installing gVisor into the nodes"
+# gVisor ships one tarball: runsc, the containerd shim, and gvisor-bin/
+# (sidecar binaries runsc looks for next to itself). Fetch and verify it once
+# on this machine, then copy it into every node.
+gv=$(mktemp -d)
+(
+  cd "$gv"
+  url="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)"
+  curl -fsSLO "$url/gvisor.tar.zstd" -fsSLO "$url/gvisor.tar.zstd.sha512"
+  sha512sum -c gvisor.tar.zstd.sha512
+  mkdir bin && tar --zstd -xf gvisor.tar.zstd -C bin
+)
 for node in $(kind get nodes --name "$CLUSTER"); do
   docker cp deploy/kind/runsc.toml "$node":/etc/containerd/runsc.toml
-  docker exec "$node" bash -euc "
-    arch=\$(uname -m)
-    url=https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/\${arch}
-    cd /tmp
-    for b in runsc containerd-shim-runsc-v1; do
-      curl -fsSLO \"\$url/\$b\" -fsSLO \"\$url/\$b.sha512\"
-      sha512sum -c \"\$b.sha512\"
-      install -m 0755 \"\$b\" /usr/local/bin/\$b
-    done
-    systemctl restart containerd
-  "
+  docker cp "$gv/bin/." "$node":/usr/local/bin/
+  docker exec "$node" bash -euc "chmod 0755 /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1; runsc --version | head -1; systemctl restart containerd"
 done
+rm -rf "$gv"
 
 log "installing Cilium $CILIUM_VERSION"
 helm repo add cilium https://helm.cilium.io >/dev/null 2>&1 || true
@@ -51,6 +57,7 @@ helm upgrade --install cilium cilium/cilium --version "$CILIUM_VERSION" -n kube-
   --set hubble.enabled=true \
   --set hubble.relay.enabled=true \
   --set image.pullPolicy=IfNotPresent \
+  --set operator.resources.requests.memory=64Mi \
   --wait --timeout 10m
 
 log "installing Tetragon $TETRAGON_VERSION"
