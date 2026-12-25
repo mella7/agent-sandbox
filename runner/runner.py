@@ -126,7 +126,11 @@ def set_child_limits(limits):
     def apply():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         n = int(limits["max_procs"])
-        resource.setrlimit(resource.RLIMIT_NPROC, (n, n))
+        # RLIMIT_NPROC counts every process of the UID on the machine. In a
+        # pod the UID is unique, so it works as a per-pod limit. 0 = leave it
+        # alone (the local dev backend runs as the developer's own UID).
+        if n > 0:
+            resource.setrlimit(resource.RLIMIT_NPROC, (n, n))
         n = int(limits["max_open_files"])
         resource.setrlimit(resource.RLIMIT_NOFILE, (n, n))
         n = int(limits["max_file_size"])

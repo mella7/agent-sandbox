@@ -8,6 +8,7 @@ fails, which shows the tests are not passing vacuously.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -63,6 +64,14 @@ class LocalBackend:
         args[2] = self.runner
         if "--workdir" in args:
             args[args.index("--workdir") + 1] = workdir
+        # The per-UID process limit can't work here: the developer's desktop
+        # already has more processes than a sandbox is allowed, so every fork
+        # would fail.
+        payload = json.loads(stdin)
+        payload.setdefault("limits", {})["max_procs"] = 0
+        stdin = json.dumps(payload, separators=(",", ":")).encode()
+        if "--nbytes" in args:
+            args[args.index("--nbytes") + 1] = str(len(stdin))
         try:
             p = subprocess.run(args, input=stdin, capture_output=True, timeout=timeout_s)
             return ExecOutcome(p.stdout, p.stderr, p.returncode, False)
