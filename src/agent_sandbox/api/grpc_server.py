@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import base64
+import json
 from concurrent import futures
 
 import grpc
 
 from ..executor import Busy, RequestError, coverage_for
-from ..models import AuditCoverage, AuditEvent, ExecuteRequest, ExecuteResult
+from ..guard import Forbidden, Quarantined, RateLimited
+from ..models import AuditCoverage, AuditEvent, ExecuteRequest, ExecuteResult, SessionCreate, SessionInfo
+from ..receipts import canonical
+from ..sessions import SessionClosed, SessionNotFound
 from .v1 import sandbox_pb2 as pb
 from .v1 import sandbox_pb2_grpc as pbg
 
@@ -45,7 +49,62 @@ def result_to_pb(r: ExecuteResult) -> pb.ExecuteResponse:
                            exec_ms=t.exec_ms, in_pod_exec_ms=t.in_pod_exec_ms or 0, cleanup_ms=t.cleanup_ms,
                            audit_settle_ms=t.audit_settle_ms, total_ms=t.total_ms),
         runtime=r.runtime, network_profile=r.network_profile, pod=r.pod or "", warm=r.warm, error=r.error or "",
+        session_id=r.session_id or "", quarantined=list(r.quarantined),
+        receipt_json=canonical(r.receipt).decode() if r.receipt else "",
     )
+
+
+def session_to_pb(i: SessionInfo) -> pb.SessionInfo:
+    return pb.SessionInfo(
+        session_id=i.session_id, runtime=i.runtime, network_profile=i.network_profile, image=i.image,
+        pod=i.pod or "", created_at=i.created_at, expires_at=i.expires_at, calls=i.calls, state=i.state,
+        closed_reason=i.closed_reason or "", labels=i.labels, last_used_at=i.last_used_at,
+    )
+
+
+def request_from_pb(request: pb.ExecuteRequest) -> ExecuteRequest:
+    return ExecuteRequest(
+        language=request.language or "python", code=request.code,
+        files={k: base64.b64encode(v).decode() for k, v in request.files.items()},
+        stdin=base64.b64encode(request.stdin).decode() if request.stdin else None,
+        env=dict(request.env), timeout_seconds=request.timeout_seconds or None,
+        network_profile=request.network_profile or None, runtime=request.runtime or None,
+        image=request.image or None, warm=False if request.warm == pb.WARM_ALWAYS_COLD else None,
+        labels=dict(request.labels),
+    )
+
+
+ERROR_KEY = "x-agent-sandbox-error"
+
+
+def _abort(context, code: grpc.StatusCode, reason: str, message: str, **extra) -> None:
+    """Abort with a status code, plus the details as JSON in trailing metadata
+    (the same information the HTTP API puts in its error body)."""
+    context.set_trailing_metadata(((ERROR_KEY, json.dumps({"reason": reason, "message": message, **extra})),))
+    context.abort(code, message)
+
+
+def call(context, fn):
+    """Run fn, mapping domain errors to gRPC status codes (HTTP: api/http.py errors())."""
+    try:
+        return fn()
+    except RequestError as e:
+        _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "invalid", str(e))
+    except ValueError as e:  # pydantic validation
+        _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "invalid", str(e))
+    except Forbidden as e:
+        _abort(context, grpc.StatusCode.PERMISSION_DENIED, "forbidden", str(e))
+    except Quarantined as e:
+        _abort(context, grpc.StatusCode.PERMISSION_DENIED, "quarantined", str(e), quarantine=e.entry.as_dict())
+    except SessionNotFound:
+        _abort(context, grpc.StatusCode.NOT_FOUND, "not_found", "unknown or closed session")
+    except SessionClosed as e:
+        _abort(context, grpc.StatusCode.FAILED_PRECONDITION, "session_closed", str(e),
+               session=e.info.model_dump())
+    except Busy as e:
+        _abort(context, grpc.StatusCode.RESOURCE_EXHAUSTED, "busy", str(e))
+    except RateLimited as e:
+        _abort(context, grpc.StatusCode.RESOURCE_EXHAUSTED, "rate_limited", str(e))
 
 
 class SandboxServicer(pbg.SandboxServicer):
@@ -61,23 +120,32 @@ class SandboxServicer(pbg.SandboxServicer):
 
     def Execute(self, request, context):
         who = self._auth(context)
-        try:
-            req = ExecuteRequest(
-                language=request.language or "python", code=request.code,
-                files={k: base64.b64encode(v).decode() for k, v in request.files.items()},
-                stdin=base64.b64encode(request.stdin).decode() if request.stdin else None,
-                env=dict(request.env), timeout_seconds=request.timeout_seconds or None,
-                network_profile=request.network_profile or None, runtime=request.runtime or None,
-                image=request.image or None, warm=False if request.warm == pb.WARM_ALWAYS_COLD else None,
-                labels=dict(request.labels),
-            )
-            return result_to_pb(self.state.executor.execute(req, principal=who))
-        except RequestError as e:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
-        except Busy as e:
-            context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, str(e))
-        except ValueError as e:  # pydantic validation
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
+        return call(context, lambda: result_to_pb(self.state.executor.execute(request_from_pb(request), principal=who)))
+
+    # ------------------------------------------------------------ sessions
+    def CreateSession(self, request, context):
+        who = self._auth(context)
+        req = SessionCreate(runtime=request.runtime or None, network_profile=request.network_profile or None,
+                            image=request.image or None, ttl_seconds=request.ttl_seconds or None,
+                            labels=dict(request.labels))
+        return call(context, lambda: session_to_pb(self.state.sessions.create(req, who)))
+
+    def ExecuteInSession(self, request, context):
+        who = self._auth(context)
+        return call(context, lambda: result_to_pb(
+            self.state.sessions.execute(request.session_id, request_from_pb(request.request), who)))
+
+    def DeleteSession(self, request, context):
+        who = self._auth(context)
+        return call(context, lambda: session_to_pb(self.state.sessions.delete(request.session_id, who)))
+
+    def GetSession(self, request, context):
+        who = self._auth(context)
+        return call(context, lambda: session_to_pb(self.state.sessions.get(request.session_id, who)))
+
+    def ListSessions(self, request, context):
+        who = self._auth(context)
+        return pb.ListSessionsResponse(sessions=[session_to_pb(i) for i in self.state.sessions.list(who)])
 
     def ListRuntimes(self, request, context):
         self._auth(context)
@@ -96,10 +164,12 @@ class SandboxServicer(pbg.SandboxServicer):
             for p in self.state.cfg.network_profiles])
 
     def GetCallAudit(self, request, context):
-        self._auth(context)
-        got = self.state.hub.call_events(request.call_id)
+        who = self._auth(context)
+        # Same rule as HTTP: only the key that made the call (or an admin) sees
+        # its audit trail.
+        got = self.state.hub.call_events(request.call_id) if self.state.executor.get_call(who, request.call_id) else None
         if got is None:
-            context.abort(grpc.StatusCode.NOT_FOUND, "unknown or expired call id")
+            _abort(context, grpc.StatusCode.NOT_FOUND, "not_found", "unknown or expired call id")
         events, dropped = got
         return pb.GetCallAuditResponse(audit=[event_to_pb(e) for e in events], audit_dropped=dropped)
 

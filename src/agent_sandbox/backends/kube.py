@@ -91,17 +91,19 @@ class KubeBackend:
         return int(timeout_s + lim.kill_grace_seconds + self.cfg.pod_startup_timeout_seconds + 30)
 
     def acquire(self, call_id: str, runtime: RuntimeConfig, profile: NetworkProfile, image_key: str,
-                image: ImageConfig, timeout_s: float, allow_warm: bool) -> Lease:
+                image: ImageConfig, timeout_s: float, allow_warm: bool, session_id: str | None = None) -> Lease:
         key = f"{runtime.name}.{profile.name}.{image_key}"
-        if allow_warm and key in self.pools:
+        # Session pods live for the session's TTL, longer than a warm pod's
+        # deadline allows, so they are always created fresh.
+        if allow_warm and not session_id and key in self.pools:
             lease = self._claim(key, call_id, runtime, profile)
             if lease:
                 return lease
             log.info("warm pool %s empty, cold starting call %s", key, call_id)
 
-        name = f"sbx-{call_id}"
+        name = f"sbx-s-{session_id}" if session_id else f"sbx-{call_id}"
         manifest = build_pod(self.cfg, name=name, runtime=runtime, profile=profile, image=image,
-                             call_id=call_id, deadline_seconds=self._deadline(timeout_s))
+                             call_id=call_id, deadline_seconds=self._deadline(timeout_s), session_id=session_id)
         manifest["metadata"]["annotations"]["agent-sandbox.dev/owner"] = self.owner
         t0 = time.monotonic()
         try:
@@ -259,6 +261,7 @@ class KubeBackend:
 
     def _janitor_loop(self) -> None:
         max_call = self._deadline(self.cfg.limits.max_timeout_seconds) + 60
+        max_session = self._deadline(self.cfg.sessions.max_ttl_seconds) + 120
         valid_pools = {pool_label(k) for k in self.pools}
         while not self._stop.wait(self.cfg.janitor_interval_seconds):
             try:
@@ -275,6 +278,8 @@ class KubeBackend:
                     reason = f"phase {p.status.phase}"
                 elif labels.get(LABEL_STATE) == "claimed" and _age_seconds(p) > max_call:
                     reason = "claimed pod outlived the longest possible call"
+                elif labels.get(LABEL_STATE) == "session" and _age_seconds(p) > max_session:
+                    reason = "session pod outlived the longest possible session"
                 elif labels.get(LABEL_STATE) == "warm" and labels.get(LABEL_POOL) not in valid_pools:
                     reason = "warm pod for a pool that is no longer configured"
                 if reason:

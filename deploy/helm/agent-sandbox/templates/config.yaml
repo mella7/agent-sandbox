@@ -38,6 +38,7 @@ data:
     audit:
       settle_seconds: {{ .Values.audit.settle_seconds }}
       max_events_per_call: {{ .Values.audit.max_events_per_call }}
+      exit_grace_seconds: {{ .Values.audit.exit_grace_seconds }}
       tetragon:
         enabled: {{ .Values.audit.tetragon.enabled }}
         namespace: {{ .Values.audit.tetragon.namespace }}
@@ -48,6 +49,14 @@ data:
         server: {{ .Values.audit.hubble.server }}
       falco:
         enabled: {{ .Values.audit.falco.enabled }}
+    sessions: {{ toJson .Values.sessions }}
+    policies: {{ toJson .Values.policies }}
+    quarantine: {{ toJson .Values.quarantine }}
+    receipts:
+      enabled: {{ .Values.receipts.enabled }}
+      key_file: /etc/agent-sandbox/receipts/{{ .Values.receipts.secretKey }}
+    alerts: {{ toJson .Values.alerts }}
+    public_url: {{ if .Values.publicUrl }}{{ .Values.publicUrl | quote }}{{ else }}null{{ end }}
 {{- if not .Values.apiKeys.existingSecret }}
 ---
 apiVersion: v1

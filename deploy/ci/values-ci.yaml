@@ -4,11 +4,11 @@ image:
 
 sandboxImages:
   default:
-    image: ghcr.io/mella7/agent-sandbox-runtime:0.1.0
+    image: ghcr.io/mella7/agent-sandbox-runtime:0.2.0
     languages: [python, bash, shell, sh]
     pull_policy: Never
   escape:
-    image: ghcr.io/mella7/agent-sandbox-escape-test:0.1.0
+    image: ghcr.io/mella7/agent-sandbox-escape-test:0.2.0
     languages: [python, bash, shell, sh]
     pull_policy: Never
 

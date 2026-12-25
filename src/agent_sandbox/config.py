@@ -121,6 +121,9 @@ class AuditConfig(BaseModel):
     falco: FalcoConfig = FalcoConfig()
     settle_seconds: float = 2.0
     max_events_per_call: int = 2000
+    # With a process-level source (Tetragon on runc), collection stops this
+    # long after the runner's exit event, instead of after settle_seconds.
+    exit_grace_seconds: float = 1.5
     # Paths under these prefixes are routine reads (interpreter, libraries)
     # and are dropped from the trail to keep it readable. Anything else that
     # is opened outside /tmp is kept.
@@ -131,13 +134,73 @@ class AuditConfig(BaseModel):
     ]
 
 
+class SessionConfig(BaseModel):
+    enabled: bool = True
+    default_ttl_seconds: int = 600
+    max_ttl_seconds: int = 3600
+    idle_timeout_seconds: int = 300
+    max_calls: int = 200
+    max_per_principal: int = 4
+    # End the session (and delete its pod) after a call at or above this risk.
+    terminate_on_risk: Literal["medium", "high", "critical"] | None = "high"
+
+
+class Policy(BaseModel):
+    """What one API key may do. None means "no extra restriction"."""
+    runtimes: list[str] | None = None
+    network_profiles: list[str] | None = None
+    images: list[str] | None = None
+    max_timeout_seconds: float | None = None
+    max_concurrency: int | None = None
+    rate_per_minute: int | None = None
+    sessions: bool = True
+    admin: bool = False
+
+
+class QuarantineConfig(BaseModel):
+    # After a call at or above this risk, refuse further calls in the same scope.
+    on: Literal["medium", "high", "critical"] | None = "high"
+    # session: the session the call ran in. label:<key>: calls carrying the
+    # same value for that label, e.g. label:agent_session. principal: the key.
+    scopes: list[str] = ["session", "label:agent_session"]
+    duration_seconds: int = 3600
+
+
+class ReceiptConfig(BaseModel):
+    enabled: bool = True
+    # PEM Ed25519 private key (PKCS8). Without one, an ephemeral key is made at
+    # start-up: receipts still verify, but only against this process's key.
+    key_file: str | None = "/etc/agent-sandbox/receipts/private.pem"
+
+
+class AlertSink(BaseModel):
+    name: str
+    # Either the URL, or the env var holding it. A Slack webhook URL is a
+    # secret in itself, so keep it out of the ConfigMap with url_env.
+    url: str | None = None
+    url_env: str | None = None
+    min_risk: Literal["low", "medium", "high", "critical"] = "high"
+    format: Literal["json", "slack"] = "json"
+    # Env var holding an HMAC secret; adds X-Agent-Sandbox-Signature: sha256=<hex>.
+    secret_env: str | None = None
+
+    @model_validator(mode="after")
+    def _one_url(self):
+        if bool(self.url) == bool(self.url_env):
+            raise ValueError(f"alert sink {self.name!r}: set exactly one of url and url_env")
+        return self
+
+    def resolved_url(self) -> str | None:
+        return self.url or os.environ.get(self.url_env or "")
+
+
 class Config(BaseModel):
     backend: Literal["kubernetes", "local"] = "kubernetes"
     sandbox_namespace: str = "agent-sandbox-pods"
     runner_service_account: str = "agent-sandbox-runner"
     runner_path: str = "/opt/agent-sandbox/runner.py"
     images: dict[str, ImageConfig] = {
-        "default": ImageConfig(image="ghcr.io/mella7/agent-sandbox-runtime:0.1.0"),
+        "default": ImageConfig(image="ghcr.io/mella7/agent-sandbox-runtime:0.2.0"),
     }
     runtimes: list[RuntimeConfig] = [
         RuntimeConfig(name="runc", runtime_class=None, audit_sources=["tetragon", "hubble"]),
@@ -167,6 +230,17 @@ class Config(BaseModel):
     grpc_port: int = 9090
     sandbox_node_selector: dict[str, str] = {}
     sandbox_tolerations: list[dict] = []
+    sessions: SessionConfig = SessionConfig()
+    # Per API key name; "*" applies to keys without their own entry.
+    policies: dict[str, Policy] = {}
+    quarantine: QuarantineConfig = QuarantineConfig()
+    receipts: ReceiptConfig = ReceiptConfig()
+    alerts: list[AlertSink] = []
+    # Public base URL of the web UI, used for links in alerts.
+    public_url: str | None = None
+
+    def policy(self, principal: str) -> Policy:
+        return self.policies.get(principal) or self.policies.get("*") or Policy()
 
     @field_validator("uid_range")
     @classmethod

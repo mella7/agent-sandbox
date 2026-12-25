@@ -21,6 +21,7 @@ LABEL_PROFILE = "agent-sandbox.dev/net-profile"
 LABEL_RUNTIME = "agent-sandbox.dev/runtime"
 LABEL_STATE = "agent-sandbox.dev/state"  # warm | claimed
 LABEL_POOL = "agent-sandbox.dev/pool"
+LABEL_SESSION = "agent-sandbox.dev/session-id"
 CONTAINER = "sandbox"
 SECCOMP_LOCALHOST_PROFILE = "agent-sandbox/profile.json"
 
@@ -53,6 +54,7 @@ def build_pod(
     deadline_seconds: int,
     pool_key: str | None = None,
     uid: int | None = None,
+    session_id: str | None = None,
 ) -> dict:
     lim = cfg.limits
     uid = uid if uid is not None else secrets.randbelow(cfg.uid_range[1] - cfg.uid_range[0]) + cfg.uid_range[0]
@@ -76,6 +78,9 @@ def build_pod(
     }
     if pool_key:
         labels[LABEL_POOL] = pool_label(pool_key)
+    if session_id:
+        labels[LABEL_STATE] = "session"
+        labels[LABEL_SESSION] = session_id
 
     if runtime.seccomp == "localhost":
         seccomp = {"type": "Localhost", "localhostProfile": SECCOMP_LOCALHOST_PROFILE}
@@ -177,5 +182,8 @@ def build_pod(
     }
 
 
-def runner_argv(cfg: Config, nbytes: int) -> list[str]:
-    return ["python3", "-I", cfg.runner_path, "run", "--nbytes", str(nbytes), "--workdir", "/tmp/work"]
+def runner_argv(cfg: Config, nbytes: int, sweep: bool = False) -> list[str]:
+    argv = ["python3", "-I", cfg.runner_path, "run", "--nbytes", str(nbytes), "--workdir", "/tmp/work"]
+    if sweep:
+        argv.append("--sweep")
+    return argv

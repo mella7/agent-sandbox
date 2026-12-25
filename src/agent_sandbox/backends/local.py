@@ -52,7 +52,7 @@ class LocalBackend:
         return []
 
     def acquire(self, call_id: str, runtime: RuntimeConfig, profile: NetworkProfile, image_key: str,
-                image: ImageConfig, timeout_s: float, allow_warm: bool) -> Lease:
+                image: ImageConfig, timeout_s: float, allow_warm: bool, session_id: str | None = None) -> Lease:
         root = tempfile.mkdtemp(prefix=f"agent-sandbox-{call_id}-")
         return Lease(pod=f"local-{call_id}", warm=False, runtime=runtime, profile=profile,
                      claimed_at=time.time(), pod_ready_ms=0.0, extra={"root": root})
@@ -64,9 +64,11 @@ class LocalBackend:
         args[2] = self.runner
         if "--workdir" in args:
             args[args.index("--workdir") + 1] = workdir
-        # The per-UID process limit can't work here: the developer's desktop
-        # already has more processes than a sandbox is allowed, so every fork
-        # would fail.
+        # Never sweep here: kill(-1) on the host would kill the developer's
+        # own processes. The local backend gives no isolation anyway.
+        args = [a for a in args if a != "--sweep"]
+        # Nor the per-UID process limit: the developer's desktop already has
+        # more processes than a sandbox is allowed, so every fork would fail.
         payload = json.loads(stdin)
         payload.setdefault("limits", {})["max_procs"] = 0
         stdin = json.dumps(payload, separators=(",", ":")).encode()

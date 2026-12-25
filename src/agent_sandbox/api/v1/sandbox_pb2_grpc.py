@@ -26,8 +26,16 @@ if _version_not_supported:
 
 
 class SandboxStub:
-    """agent-sandbox gRPC API. Mirrors the HTTP API one to one.
+    """agent-sandbox gRPC API. Mirrors the HTTP execute, session and audit calls.
+    The calls history, receipt verification, quarantine admin and web UI are
+    HTTP only.
     Authentication: "authorization: Bearer <api key>" metadata.
+
+    Errors: INVALID_ARGUMENT (bad request), UNAUTHENTICATED, PERMISSION_DENIED
+    (policy refused, or quarantined), NOT_FOUND, FAILED_PRECONDITION (session
+    closed), RESOURCE_EXHAUSTED (busy or rate limited). Details come as JSON in
+    the "x-agent-sandbox-error" trailing metadata, with a "reason" field:
+    forbidden | quarantined | session_closed | not_found | busy | rate_limited.
     """
 
     def __init__(self, channel):
@@ -56,11 +64,44 @@ class SandboxStub:
                 request_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetCallAuditRequest.SerializeToString,
                 response_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetCallAuditResponse.FromString,
                 _registered_method=True)
+        self.CreateSession = channel.unary_unary(
+                '/agentsandbox.v1.Sandbox/CreateSession',
+                request_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.CreateSessionRequest.SerializeToString,
+                response_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.FromString,
+                _registered_method=True)
+        self.ExecuteInSession = channel.unary_unary(
+                '/agentsandbox.v1.Sandbox/ExecuteInSession',
+                request_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ExecuteInSessionRequest.SerializeToString,
+                response_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ExecuteResponse.FromString,
+                _registered_method=True)
+        self.DeleteSession = channel.unary_unary(
+                '/agentsandbox.v1.Sandbox/DeleteSession',
+                request_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.DeleteSessionRequest.SerializeToString,
+                response_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.FromString,
+                _registered_method=True)
+        self.GetSession = channel.unary_unary(
+                '/agentsandbox.v1.Sandbox/GetSession',
+                request_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetSessionRequest.SerializeToString,
+                response_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.FromString,
+                _registered_method=True)
+        self.ListSessions = channel.unary_unary(
+                '/agentsandbox.v1.Sandbox/ListSessions',
+                request_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ListSessionsRequest.SerializeToString,
+                response_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ListSessionsResponse.FromString,
+                _registered_method=True)
 
 
 class SandboxServicer:
-    """agent-sandbox gRPC API. Mirrors the HTTP API one to one.
+    """agent-sandbox gRPC API. Mirrors the HTTP execute, session and audit calls.
+    The calls history, receipt verification, quarantine admin and web UI are
+    HTTP only.
     Authentication: "authorization: Bearer <api key>" metadata.
+
+    Errors: INVALID_ARGUMENT (bad request), UNAUTHENTICATED, PERMISSION_DENIED
+    (policy refused, or quarantined), NOT_FOUND, FAILED_PRECONDITION (session
+    closed), RESOURCE_EXHAUSTED (busy or rate limited). Details come as JSON in
+    the "x-agent-sandbox-error" trailing metadata, with a "reason" field:
+    forbidden | quarantined | session_closed | not_found | busy | rate_limited.
     """
 
     def Execute(self, request, context):
@@ -82,6 +123,37 @@ class SandboxServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetCallAudit(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateSession(self, request, context):
+        """Sessions (v2): one sandbox kept across calls, each call audited on its own.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ExecuteInSession(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteSession(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetSession(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListSessions(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -110,6 +182,31 @@ def add_SandboxServicer_to_server(servicer, server):
                     request_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetCallAuditRequest.FromString,
                     response_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetCallAuditResponse.SerializeToString,
             ),
+            'CreateSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateSession,
+                    request_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.CreateSessionRequest.FromString,
+                    response_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.SerializeToString,
+            ),
+            'ExecuteInSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.ExecuteInSession,
+                    request_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ExecuteInSessionRequest.FromString,
+                    response_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ExecuteResponse.SerializeToString,
+            ),
+            'DeleteSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteSession,
+                    request_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.DeleteSessionRequest.FromString,
+                    response_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.SerializeToString,
+            ),
+            'GetSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetSession,
+                    request_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetSessionRequest.FromString,
+                    response_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.SerializeToString,
+            ),
+            'ListSessions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSessions,
+                    request_deserializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ListSessionsRequest.FromString,
+                    response_serializer=agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ListSessionsResponse.SerializeToString,
+            ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
             'agentsandbox.v1.Sandbox', rpc_method_handlers)
@@ -119,8 +216,16 @@ def add_SandboxServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class Sandbox:
-    """agent-sandbox gRPC API. Mirrors the HTTP API one to one.
+    """agent-sandbox gRPC API. Mirrors the HTTP execute, session and audit calls.
+    The calls history, receipt verification, quarantine admin and web UI are
+    HTTP only.
     Authentication: "authorization: Bearer <api key>" metadata.
+
+    Errors: INVALID_ARGUMENT (bad request), UNAUTHENTICATED, PERMISSION_DENIED
+    (policy refused, or quarantined), NOT_FOUND, FAILED_PRECONDITION (session
+    closed), RESOURCE_EXHAUSTED (busy or rate limited). Details come as JSON in
+    the "x-agent-sandbox-error" trailing metadata, with a "reason" field:
+    forbidden | quarantined | session_closed | not_found | busy | rate_limited.
     """
 
     @staticmethod
@@ -221,6 +326,141 @@ class Sandbox:
             '/agentsandbox.v1.Sandbox/GetCallAudit',
             agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetCallAuditRequest.SerializeToString,
             agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetCallAuditResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentsandbox.v1.Sandbox/CreateSession',
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.CreateSessionRequest.SerializeToString,
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ExecuteInSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentsandbox.v1.Sandbox/ExecuteInSession',
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ExecuteInSessionRequest.SerializeToString,
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ExecuteResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentsandbox.v1.Sandbox/DeleteSession',
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.DeleteSessionRequest.SerializeToString,
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentsandbox.v1.Sandbox/GetSession',
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.GetSessionRequest.SerializeToString,
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.SessionInfo.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSessions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentsandbox.v1.Sandbox/ListSessions',
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ListSessionsRequest.SerializeToString,
+            agent__sandbox_dot_api_dot_v1_dot_sandbox__pb2.ListSessionsResponse.FromString,
             options,
             channel_credentials,
             insecure,

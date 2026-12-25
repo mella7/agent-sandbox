@@ -16,6 +16,9 @@ from .api.http import create_app
 from .audit.hub import AuditHub
 from .config import Config, load_config
 from .executor import Executor
+from .guard import Guard
+from .receipts import Signer
+from .sessions import SessionManager
 
 
 @dataclass
@@ -25,6 +28,9 @@ class AppState:
     hub: AuditHub
     executor: Executor
     auth: Authenticator
+    guard: Guard
+    sessions: SessionManager
+    signer: Signer | None
 
 
 def _api_server_ips() -> set[str]:
@@ -40,7 +46,7 @@ def _api_server_ips() -> set[str]:
 
 
 def build_state(cfg: Config) -> AppState:
-    hub = AuditHub(cfg.audit.max_events_per_call, cfg.recent_calls)
+    hub = AuditHub(cfg.audit.max_events_per_call, cfg.recent_calls, exit_grace=cfg.audit.exit_grace_seconds)
     if cfg.backend == "local":
         from .backends.local import LocalBackend
         backend = LocalBackend(cfg)
@@ -63,9 +69,15 @@ def build_state(cfg: Config) -> AppState:
             def start(self, hub):
                 pass
         hub.add_source(_Falco())
-    executor = Executor(cfg, backend, hub, _api_server_ips())
+    guard = Guard(cfg)
+    signer = Signer(cfg.receipts.key_file) if cfg.receipts.enabled else None
+    from .alerts import AlertDispatcher
+    executor = Executor(cfg, backend, hub, _api_server_ips(), guard=guard, signer=signer,
+                        alerts=AlertDispatcher(cfg.alerts))
     auth = Authenticator(cfg.api_keys_file, cfg.auth_disabled)
-    return AppState(cfg=cfg, backend=backend, hub=hub, executor=executor, auth=auth)
+    sessions = SessionManager(cfg, executor)
+    return AppState(cfg=cfg, backend=backend, hub=hub, executor=executor, auth=auth, guard=guard,
+                    sessions=sessions, signer=signer)
 
 
 def main() -> int:
@@ -75,6 +87,7 @@ def main() -> int:
     state = build_state(cfg)
     state.backend.start()
     state.hub.start()
+    state.sessions.start()
     grpc_server = serve_grpc(state, cfg.grpc_port)
     logging.getLogger(__name__).info("gRPC on :%d, HTTP on :%d, backend=%s", cfg.grpc_port, cfg.http_port, cfg.backend)
     try:
@@ -82,6 +95,7 @@ def main() -> int:
                     timeout_graceful_shutdown=int(cfg.limits.max_timeout_seconds))
     finally:
         grpc_server.stop(grace=5)
+        state.sessions.stop()
         state.backend.stop()
     return 0
 

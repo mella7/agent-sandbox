@@ -151,7 +151,7 @@ def test_sdk_and_mcp(state, monkeypatch):
 
         async def go():
             tools = {t.name for t in await mcp.list_tools()}
-            assert tools == {"execute_code", "run_shell", "list_network_profiles", "get_audit_trail"}
+            assert tools == {"execute_code", "run_shell", "list_network_profiles", "get_audit_trail", "reset_sandbox"}
             out = await mcp.call_tool("execute_code", {"code": "print('from mcp')"})
             return out
         out = asyncio.run(go())

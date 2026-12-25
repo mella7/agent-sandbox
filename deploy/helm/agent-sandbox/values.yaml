@@ -5,14 +5,14 @@
 # and docs/audit.md for why.
 
 image:
-  server: ghcr.io/mella7/agent-sandbox-server:0.1.0
+  server: ghcr.io/mella7/agent-sandbox-server:0.2.0
   pullPolicy: IfNotPresent
 
 # Images sandbox pods may run. The admission policy refuses any other image in
 # the sandbox namespace, so a compromised server can't start arbitrary images.
 sandboxImages:
   default:
-    image: ghcr.io/mella7/agent-sandbox-runtime:0.1.0
+    image: ghcr.io/mella7/agent-sandbox-runtime:0.2.0
     languages: [python, bash, shell, sh]
     pull_policy: IfNotPresent
 
@@ -139,6 +139,9 @@ seccomp:
 audit:
   settle_seconds: 2.0
   max_events_per_call: 2000
+  # runc (Tetragon sees the runner exit): keep collecting this long after the
+  # exit for events that trail it, e.g. Hubble's DNS proxy records.
+  exit_grace_seconds: 1.5
   tetragon:
     enabled: true
     namespace: tetragon
@@ -184,10 +187,85 @@ server:
   #  - matchLabels:
   #      k8s:io.kubernetes.pod.namespace: agents
 
+# ---------------------------------------------------------------- v2 features
+# The keys below go into the server config as written (snake_case), like
+# limits and audit above.
+
+# Sessions: one sandbox kept across several calls, each call audited on its
+# own. Sessions live in the server's memory, so they need server.replicas: 1
+# (the chart refuses otherwise).
+sessions:
+  enabled: true
+  default_ttl_seconds: 600
+  max_ttl_seconds: 3600
+  idle_timeout_seconds: 300
+  max_calls: 200
+  max_per_principal: 4
+  # End the session (and delete its pod) after a call at or above this risk.
+  terminate_on_risk: high
+
+# What each API key may do, by key name (the part before ":" in apiKeys).
+# "*" applies to keys without their own entry. Unset fields mean no extra
+# restriction. admin keys see every call and can release quarantines.
+policies: {}
+#  "*":
+#    runtimes: [gvisor]
+#    network_profiles: [none, pypi-only]
+#    rate_per_minute: 60
+#    max_concurrency: 4
+#  ci:
+#    max_timeout_seconds: 120
+#    sessions: false
+#  security-team:
+#    admin: true
+
+# After a call at or above "on", refuse further calls in the same scope until
+# "duration_seconds" pass or an admin releases it. Scopes: session,
+# principal, label:<key> (e.g. label:agent_session, which the MCP server sets
+# per agent process). on: null turns quarantine off.
+quarantine:
+  "on": high
+  scopes: [session, "label:agent_session"]
+  duration_seconds: 3600
+
+# Signed receipts (Ed25519). By default the chart creates a Secret with a
+# random key once and keeps it across upgrades and uninstalls, so old
+# receipts stay verifiable. existingSecret: bring your own; the file may be a
+# PEM Ed25519 key or a base64 32-byte seed.
+receipts:
+  enabled: true
+  existingSecret: ""
+  secretKey: seed
+
+# Webhooks for findings, as calls finish. Each sink: name, url or url_env,
+# min_risk (low|medium|high|critical), format (json|slack), secret_env (HMAC
+# signature header). url_env and secret_env name variables from
+# alertSecrets.existingSecret, so webhook URLs and HMAC keys stay out of the
+# ConfigMap.
+alerts: []
+#  - name: slack
+#    url_env: SLACK_WEBHOOK_URL
+#    format: slack
+#    min_risk: high
+#  - name: siem
+#    url: https://siem.example.com/hooks/agent-sandbox
+#    secret_env: SIEM_HMAC_KEY
+alertSecrets:
+  existingSecret: ""
+# The server's network policy only lets it reach the API server, DNS and
+# Hubble. List the webhook hosts here so alerts can leave (HTTPS, port 443).
+alertEgressFQDNs: []
+#  - hooks.slack.com
+#  - siem.example.com
+
+# Base URL of the web UI, used for links in alerts, e.g.
+# https://agent-sandbox.example.com
+publicUrl: ""
+
 mcp:
   # In-cluster MCP server over streamable HTTP, for agents running in the cluster.
   enabled: false
-  image: ghcr.io/mella7/agent-sandbox-server:0.1.0
+  image: ghcr.io/mella7/agent-sandbox-server:0.2.0
   port: 8000
   quarantineOn: high
 

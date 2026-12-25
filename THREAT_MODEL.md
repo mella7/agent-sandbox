@@ -160,20 +160,67 @@ trusted with call data.
   by the server (paths, encoding, sizes) because the pod's report is
   untrusted.
 - Fresh pod per call, deleted afterwards: nothing persists between calls, and
-  every audit event maps to exactly one call.
+  every audit event maps to exactly one call. Sessions are the deliberate
+  exception, see 10.
 
 ### 9. Audit and detection
 
 Tetragon (runc), Falco's gVisor engine (gVisor) and Hubble (all runtimes)
 collect what happened, outside the pod. Findings with severities turn that into
-something an agent platform can act on; the MCP server quarantines the session
-after a `high` call.
+something an agent platform can act on, and the server acts on them itself:
+see 11.
 
 Doesn't stop anything by itself (except Tetragon's metadata kill). Limits:
 host eBPF is blind inside gVisor and Kata; rate-limited events collapse
 repeats; `max_events_per_call` truncates; the Tetragon export path can drop
 events under extreme load. `audit_coverage` in every response says what was
 observable, so absence of evidence isn't presented as evidence of absence.
+
+### 10. Sessions (opt-in state across calls)
+
+A session keeps one pod for several calls, so an agent can install something
+and use it in the next step. That gives up "nothing persists between calls"
+inside the session, on purpose. What still holds:
+
+- Sessions are per key: another key's session id answers 404, so ids can't be
+  probed or hijacked.
+- Between calls the runner kills every process the previous call left
+  (`kill(-1)` as the sandbox UID), so a background process can't watch or
+  tamper with the next call. Files persist; processes don't.
+- Each call still gets its own audit trail: events are routed to the call
+  that was running when they happened, not just by pod.
+- A call scoring `high` or above ends the session and deletes the pod. A
+  timeout ends it too, since the pod's state is then unknown.
+- TTL, idle timeout and a call limit bound how long a pod lives.
+
+What doesn't: a call can leave files that change what the next call does (a
+poisoned `sitecustomize.py`, a tampered package). Within a session that's the
+same agent poisoning itself; the trust boundary is the session, not the call.
+Don't share a session between tasks that shouldn't trust each other.
+
+### 11. Keys, quarantine, receipts, alerts
+
+- **Per-key policy** limits runtimes, network profiles, images, timeouts,
+  concurrency, rate and sessions per key. Calls, audit trails and sessions
+  are visible only to the key that made them, or to admin keys.
+- **Quarantine**: after a call at or above `quarantine.on`, the server
+  refuses the same scope (the session, the `agent_session` label under the
+  same key) until it expires or an admin releases it. This used to live in
+  the MCP server, where a hijacked agent could reset it by reconnecting.
+- **Receipts** are Ed25519 signatures over the hashes of the code, inputs,
+  outputs and the full audit trail, plus runtime, profile, key, risk and
+  findings. They prove this server, holding this key, issued this record and
+  that it hasn't changed. They don't prove stdout is true: stdout comes from
+  the untrusted pod. Protect the signing key like any signing key; whoever
+  has it can issue receipts.
+- **Alerts** leave through an explicit egress allowlist (`alertEgressFQDNs`);
+  webhook URLs and HMAC keys come from a Secret, not the ConfigMap.
+
+Sessions, quarantines and the recent-calls list live in the server's memory.
+A restart forgets them: open sessions close (their pods are reaped by the
+janitor), and quarantines lift. The chart refuses several replicas while
+sessions or quarantine are on, because a quarantined agent could otherwise
+keep going on another replica.
 
 ## What this does not stop
 
@@ -188,9 +235,13 @@ observable, so absence of evidence isn't presented as evidence of absence.
 - **Misuse of results.** If the agent pipes sandbox output into another tool
   with more privileges, the sandbox can't help. Output is attacker-controlled
   text.
-- **Multi-tenant isolation at the API level.** API keys identify callers for the
-  audit log; they don't isolate them from each other on shared nodes beyond
-  what the layers above provide.
+- **Multi-tenant isolation at the API level.** Per-key policies and per-key
+  visibility separate callers at the API, but their sandboxes still share
+  nodes, isolated only by the layers above. Put tenants that must not share
+  hardware on separate node pools.
+- **A quarantine outliving a restart.** Quarantines are in memory; restarting
+  the server lifts them. If that matters, alert on them (alerts fire when the
+  quarantine starts) and act outside the sandbox too.
 
 ## Testing it
 

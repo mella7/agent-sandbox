@@ -39,6 +39,7 @@ class Backend(Protocol):
         image: ImageConfig,
         timeout_s: float,
         allow_warm: bool,
+        session_id: str | None = None,
     ) -> Lease: ...
 
     def run(self, lease: Lease, argv: list[str], stdin: bytes, timeout_s: float) -> ExecOutcome: ...

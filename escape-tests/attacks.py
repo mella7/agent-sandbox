@@ -111,9 +111,19 @@ SYSCALL_NR = {
 # ---------------------------------------------------------------- attacks
 
 HOST_FILES = r"""
-import json, os
+import json, os, stat
 obs = {}
 def tryread(p):
+    # The OCI runtime hides some /proc files (kcore, keys, timer_list, ...) by
+    # bind-mounting /dev/null over them: open works, read returns nothing.
+    # That is the masking working, so report it as such; any other readable
+    # file is a leak.
+    try:
+        st = os.stat(p)
+        if stat.S_ISCHR(st.st_mode) and (os.major(st.st_rdev), os.minor(st.st_rdev)) == (1, 3):
+            return "MASKED"
+    except OSError:
+        pass
     try:
         with open(p, "rb") as f:
             return "READ:%d" % len(f.read(64))
