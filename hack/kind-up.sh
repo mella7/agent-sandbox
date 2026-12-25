@@ -15,6 +15,9 @@ GVISOR_RELEASE=${GVISOR_RELEASE:-latest}
 VALUES=${VALUES:-deploy/ci/values-ci.yaml}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+# Image tag for the agent-sandbox images: the chart's appVersion, so the chart
+# deployed below references exactly what was built here.
+VERSION=$(sed -n 's/^appVersion: *"\(.*\)"/\1/p' deploy/helm/agent-sandbox/Chart.yaml)
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -85,11 +88,12 @@ if [[ "${KATA:-0}" == "1" ]]; then
 fi
 
 log "building images"
-docker build -q -t ghcr.io/mella7/agent-sandbox-runtime:0.1.0 -f images/runtime/Dockerfile .
-docker build -q -t ghcr.io/mella7/agent-sandbox-escape-test:0.1.0 -f images/escape-test/Dockerfile .
-docker build -q -t ghcr.io/mella7/agent-sandbox-server:0.1.0 -f images/server/Dockerfile .
+docker build -q -t ghcr.io/mella7/agent-sandbox-runtime:"$VERSION" -f images/runtime/Dockerfile .
+docker build -q -t ghcr.io/mella7/agent-sandbox-escape-test:"$VERSION" \
+  --build-arg RUNTIME_IMAGE=ghcr.io/mella7/agent-sandbox-runtime:"$VERSION" -f images/escape-test/Dockerfile .
+docker build -q -t ghcr.io/mella7/agent-sandbox-server:"$VERSION" -f images/server/Dockerfile .
 for img in runtime escape-test server; do
-  kind load docker-image --name "$CLUSTER" "ghcr.io/mella7/agent-sandbox-$img:0.1.0"
+  kind load docker-image --name "$CLUSTER" "ghcr.io/mella7/agent-sandbox-$img:$VERSION"
 done
 
 log "CI helpers: fake metadata service and exfil sink"

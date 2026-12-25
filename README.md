@@ -17,6 +17,14 @@ setuid, user namespaces, io_uring, eBPF, ptrace, mount, lateral movement,
 result forgery, timeout escape...) runs in CI on every change. Each attack must
 be blocked *and* show up in the audit trail.
 
+Since 0.2.0 the server also acts on what it sees: an agent that tries
+something high-risk is quarantined server-side (its session ends, its next
+calls are refused), every result carries an Ed25519-signed receipt that can
+be checked later without trusting whoever kept it, findings go out to
+webhooks, and a small web UI shows each call's trace. Sessions let an agent
+keep one sandbox across several calls when it needs state, with each call
+still audited on its own.
+
 <!-- Record with `vhs demo/demo.tape` against a running cluster, then:
 ![demo: a prompt-injected agent tries to steal credentials](demo/demo.gif) -->
 
@@ -101,13 +109,30 @@ Response (trimmed; values illustrative):
 }
 ```
 
-Also: `GET /v1/runtimes`, `GET /v1/profiles`, `GET /v1/calls/{id}/audit`
-(includes events that arrived after the response), `GET /metrics`.
+| Endpoint | |
+|---|---|
+| `POST /v1/execute` | one call, one fresh pod |
+| `POST /v1/sessions`, `GET`/`DELETE /v1/sessions/{id}`, `POST /v1/sessions/{id}/execute` | sessions (below) |
+| `GET /v1/calls`, `GET /v1/calls/{id}` | recent calls of this key (admin keys: all), with code and result |
+| `GET /v1/calls/{id}/audit` | the audit trail, including events that arrived after the response |
+| `GET /v1/receipts/keys`, `POST /v1/receipts/verify` | receipt signing keys, server-side verification |
+| `GET /v1/quarantine`, `DELETE /v1/quarantine/{scope}` | quarantined agents; releasing needs an admin key |
+| `GET /v1/runtimes`, `GET /v1/profiles`, `GET /metrics`, `GET /ui/` | |
+
+Errors: 400 bad request, 401 no/bad key, 403 the key's policy forbids it, 404
+unknown (or someone else's) session or call, 409 session closed, 423
+quarantined, 429 busy or rate limited. 409 and 423 bodies say why and since
+when.
 
 ### gRPC
 
 [`proto/agent_sandbox/api/v1/sandbox.proto`](proto/agent_sandbox/api/v1/sandbox.proto),
 port 9090, same semantics, files as raw bytes. Auth via `authorization` metadata.
+Execute, the session calls and GetCallAudit are there; the calls history,
+receipt verification and quarantine admin are HTTP only. Errors use gRPC
+status codes, with the details of the HTTP error body as JSON in the
+`x-agent-sandbox-error` trailing metadata (`reason`: `forbidden`,
+`quarantined`, `session_closed`, `rate_limited`, ...).
 
 ### MCP
 
@@ -117,10 +142,15 @@ agent-sandbox-mcp                                     # stdio, for Claude Deskto
 agent-sandbox-mcp --transport streamable-http --port 8000
 ```
 
-Tools: `execute_code`, `run_shell`, `list_network_profiles`, `get_audit_trail`.
-After a call scores `high` or `critical`, the MCP session refuses further
-calls (`--quarantine-on`): a hijacked agent gets one attempt, not twenty.
-Works with MCP Python SDK 1.x and 2.x. The chart can also run it in-cluster
+Tools: `execute_code`, `run_shell`, `reset_sandbox`, `list_network_profiles`,
+`get_audit_trail`. Each MCP server process tags its calls with a random
+`agent_session` label, which is what the server quarantines on: after a call
+scores `high` or `critical`, that agent's next calls are refused (HTTP 423)
+until an admin releases it. A hijacked agent gets one attempt, not twenty, and
+restarting the MCP client doesn't reset it on the server's side.
+`--stateful` runs everything in one session, so files and installed packages
+survive between tool calls; `reset_sandbox` starts a fresh one. Works with the
+MCP Python SDK 1.x and 2.x. The chart can also run it in-cluster
 (`mcp.enabled`).
 
 ### Python SDK
@@ -137,7 +167,77 @@ r.stdout, r.exit_code, r.files       # files written to ./out/
 r.risk, r.findings                   # what the audit trail says
 r.events("connect", dest_ip="169.254.169.254")
 print(r.audit_table())
+
+with sb.session() as s:              # one sandbox, several calls
+    s.run("open('notes.txt', 'w').write('step 1 done')")
+    s.run("print(open('notes.txt').read())")   # files persist, processes don't
+
+r.receipt                            # signed record of this call
+ok, problems = sb.verify(r)          # signature, and receipt hashes vs. this result
 ```
+
+The SDK installs an `agent-sandbox` command:
+
+```bash
+agent-sandbox run script.py --network pypi-only --label task=demo
+echo 'print(6*7)' | agent-sandbox run -
+agent-sandbox run job.py --json > result.json && agent-sandbox verify result.json
+agent-sandbox calls --min-risk high
+agent-sandbox session                 # each stdin line runs in the same sandbox
+```
+
+## Sessions, policies, quarantine, receipts, alerts
+
+**Sessions.** `POST /v1/sessions` starts one pod that several calls share,
+for agents that install a package in one step and use it in the next. Each
+call is still audited on its own (events are routed by time, not just by
+pod), and between calls the runner kills every process the previous call
+left behind, so a background process can't watch the next call. A session
+ends on its TTL, after idling, after `max_calls`, or right away when a call
+scores `high` or more: a hijacked agent loses its sandbox. Runtime, network
+profile and image are fixed when the session starts.
+
+**Per-key policy.** Keys can be limited to certain runtimes, network
+profiles, images, timeouts, concurrency and calls per minute, or barred from
+sessions. `"*"` applies to keys without their own entry. Admin keys see every
+key's calls and release quarantines.
+
+```yaml
+policies:
+  "*":       {runtimes: [gvisor], network_profiles: [none, pypi-only], rate_per_minute: 60}
+  ci:        {max_timeout_seconds: 120, sessions: false}
+  security:  {admin: true}
+```
+
+**Quarantine.** After a call at or above `quarantine.on` (default `high`),
+the same scope is refused for `duration_seconds`: the session it ran in, and
+calls carrying the same `agent_session` label under the same key. Other
+agents on the same key keep working.
+
+**Receipts.** Each result carries a receipt: the hashes of the code, inputs,
+stdout, stderr, output files and the full audit trail, plus runtime, network
+profile, key, labels, risk and findings, signed with Ed25519. Anyone with the
+public key (`GET /v1/receipts/keys`) can check later that this server issued
+this record and that nothing in it changed. What it doesn't prove: that
+stdout is true. stdout comes from the untrusted pod; the receipt pins what
+was returned. The audit hash pins the out-of-band evidence. The chart
+generates the signing key once and keeps it across upgrades.
+
+**Alerts.** Findings go to webhooks as JSON (optionally HMAC-signed) or as
+Slack messages, from a background queue so a slow webhook never slows a call.
+Webhook URLs can come from a Secret (`url_env`), and the server's network
+policy only lets alerts out to the hosts in `alertEgressFQDNs`.
+
+Sessions and quarantines live in the server's memory, so the chart refuses
+`server.replicas > 1` while either is on.
+
+## Web UI
+
+`/ui/` lists recent calls with their risk, and opens each one: the code, the
+output, the audit trail as a timeline where refused syscalls and denied
+connections stand out, and the receipt, verified in the browser with
+WebCrypto against the server's public key. It's one static page with a strict
+CSP, using the same API key as the API.
 
 ## Isolation, per call
 
@@ -195,7 +295,7 @@ be talked into running:
 | setuid-root binary (planted on purpose) | no_new_privs, no capabilities | exec of the probe, refused setuid(0) |
 | lateral movement (agent-sandbox API, kube-dns, other pods) | default deny | denied connects |
 | raw/packet sockets, output flood, symlink/hardlink smuggling via `./out`, result forgery | caps, output caps, runner + server checks, per-call nonce | - |
-| persistence across calls; outliving the timeout with the runner frozen | pod per call; server-side deadline | pod deleted, deadline kill |
+| persistence across calls; outliving the timeout with the runner frozen | pod per call (sessions: process sweep between calls); server-side deadline | pod deleted, deadline kill |
 
 Plus positive controls (benign code works, an unconfined pod *can* read the
 fake metadata service, the same POST *does* reach the sink when a profile
@@ -237,9 +337,10 @@ everyone else on that CDN. See [docs/network-profiles.md](docs/network-profiles.
 ## Repository layout
 
 ```
-src/agent_sandbox/     server: executor, pod builder, backends, audit sources, detections, HTTP + gRPC
+src/agent_sandbox/     server: executor, pod builder, backends, audit sources, detections, HTTP + gRPC,
+                       sessions, guard (policy, rate limits, quarantine), receipts, alerts, web UI
 runner/runner.py       in-pod runner (stdlib only)
-sdk/python/            client + MCP server
+sdk/python/            client, CLI, MCP server
 deploy/helm/           chart: policies (Cilium, Tetragon, admission), seccomp installer, server
 deploy/seccomp/        generated seccomp profile (hack/gen-seccomp.py)
 deploy/kind/, ci/      local cluster and CI values, fake IMDS, exfil sink
@@ -267,7 +368,8 @@ make seccomp    # regenerate the seccomp profile
 [kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)
 provides a Kubernetes API (CRD + controller) for managing sandboxes as
 long-lived, stateful workloads. This project is narrower and opinionated: one
-call, one pod, an audit trail per call, and an adversarial test suite that
+call (or one short session) per pod, an audit trail per call, server-side
+consequences when an agent misbehaves, and an adversarial test suite that
 runs in CI.
 
 ## License

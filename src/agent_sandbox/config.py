@@ -197,7 +197,7 @@ class Config(BaseModel):
     runner_service_account: str = "agent-sandbox-runner"
     runner_path: str = "/opt/agent-sandbox/runner.py"
     images: dict[str, ImageConfig] = {
-        "default": ImageConfig(image="ghcr.io/mella7/agent-sandbox-runtime:0.1.0"),
+        "default": ImageConfig(image="ghcr.io/mella7/agent-sandbox-runtime:0.2.0"),
     }
     runtimes: list[RuntimeConfig] = [
         RuntimeConfig(name="runc", runtime_class=None, audit_sources=["tetragon", "hubble"]),

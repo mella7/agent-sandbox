@@ -31,7 +31,7 @@ def good_pod():
     sys.path.insert(0, str(root / "src"))
     from agent_sandbox.config import Config, ImageConfig
     from agent_sandbox.podspec import build_pod
-    cfg = Config(images={"default": ImageConfig(image="ghcr.io/mella7/agent-sandbox-runtime:0.1.0", pull_policy="Never")})
+    cfg = Config(images={"default": ImageConfig(image="ghcr.io/mella7/agent-sandbox-runtime:0.2.0", pull_policy="Never")})
     return build_pod(cfg, name="sbx-admission-test", runtime=cfg.runtime("gvisor"), profile=cfg.profile("none"),
                      image=cfg.images["default"], call_id="admission", deadline_seconds=300)
 

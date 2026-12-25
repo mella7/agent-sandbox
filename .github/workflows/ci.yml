@@ -71,6 +71,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: version
+        id: v
+        # Tag images with the chart's appVersion, so the chart and its images
+        # move together, plus the commit for traceability.
+        run: |
+          echo "app=$(sed -n 's/^appVersion: *"\(.*\)"/\1/p' deploy/helm/agent-sandbox/Chart.yaml)" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
         with:
@@ -82,12 +88,16 @@ jobs:
         with:
           context: .
           file: images/runtime/Dockerfile
-          tags: ghcr.io/mella7/agent-sandbox-runtime:0.1.0
+          tags: |
+            ghcr.io/mella7/agent-sandbox-runtime:${{ steps.v.outputs.app }}
+            ghcr.io/mella7/agent-sandbox-runtime:sha-${{ github.sha }}
           push: ${{ github.event_name == 'push' }}
       - name: server
         uses: docker/build-push-action@v6
         with:
           context: .
           file: images/server/Dockerfile
-          tags: ghcr.io/mella7/agent-sandbox-server:0.1.0
+          tags: |
+            ghcr.io/mella7/agent-sandbox-server:${{ steps.v.outputs.app }}
+            ghcr.io/mella7/agent-sandbox-server:sha-${{ github.sha }}
           push: ${{ github.event_name == 'push' }}

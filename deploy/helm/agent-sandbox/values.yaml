@@ -5,14 +5,14 @@
 # and docs/audit.md for why.
 
 image:
-  server: ghcr.io/mella7/agent-sandbox-server:0.1.0
+  server: ghcr.io/mella7/agent-sandbox-server:0.2.0
   pullPolicy: IfNotPresent
 
 # Images sandbox pods may run. The admission policy refuses any other image in
 # the sandbox namespace, so a compromised server can't start arbitrary images.
 sandboxImages:
   default:
-    image: ghcr.io/mella7/agent-sandbox-runtime:0.1.0
+    image: ghcr.io/mella7/agent-sandbox-runtime:0.2.0
     languages: [python, bash, shell, sh]
     pull_policy: IfNotPresent
 
@@ -262,7 +262,7 @@ publicUrl: ""
 mcp:
   # In-cluster MCP server over streamable HTTP, for agents running in the cluster.
   enabled: false
-  image: ghcr.io/mella7/agent-sandbox-server:0.1.0
+  image: ghcr.io/mella7/agent-sandbox-server:0.2.0
   port: 8000
   quarantineOn: high
 
