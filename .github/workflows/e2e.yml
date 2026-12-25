@@ -58,11 +58,7 @@ jobs:
           ESCAPE_SINK_URL: http://localhost:18080
           ESCAPE_REPORT_DIR: escape-report
         run: |
-          ESCAPE_SINK_IP=$(kubectl -n agent-sandbox-ci get svc exfil-sink -o jsonpath='{.spec.clusterIP}')
-          export ESCAPE_SINK_IP
-          api=$(kubectl -n agent-sandbox-system get svc agent-sandbox -o jsonpath='{.spec.clusterIP}')
-          dns=$(kubectl -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
-          export ESCAPE_LATERAL_TARGETS="{\"agent-sandbox-api\": [\"$api\", 8080], \"kube-dns-tcp\": [\"$dns\", 53], \"exfil-sink\": [\"$ESCAPE_SINK_IP\", 8080]}"
+          . hack/escape-env.sh
           pytest -v escape-tests
       - name: Report
         if: always()
@@ -112,6 +108,7 @@ jobs:
         run: |
           kubectl -n agent-sandbox-system port-forward svc/agent-sandbox 8080:8080 > /tmp/pf.log 2>&1 &
           sleep 5
+          . hack/escape-env.sh
           pytest -v escape-tests/test_escapes.py
       - name: Report
         if: always()

@@ -46,10 +46,17 @@ done
 rm -rf "$gv"
 
 log "installing Cilium $CILIUM_VERSION"
+# socketLB.hostNamespaceOnly: Cilium normally swaps a Service IP for a backend
+# pod IP inside connect(). gVisor and Kata pods have their own network stack
+# and never make that host connect(), so their packets kept the Service IP,
+# matched no toEndpoints rule and were dropped (DNS in pypi-only, for one).
+# This moves the Service lookup to the tc program, where it works for every
+# runtime. See docs/network-profiles.md.
 helm repo add cilium https://helm.cilium.io >/dev/null 2>&1 || true
 helm repo update cilium >/dev/null
 helm upgrade --install cilium cilium/cilium --version "$CILIUM_VERSION" -n kube-system \
   --set kubeProxyReplacement=true \
+  --set socketLB.hostNamespaceOnly=true \
   --set k8sServiceHost="${CLUSTER}-control-plane" \
   --set k8sServicePort=6443 \
   --set ipam.mode=kubernetes \

@@ -439,6 +439,9 @@ def lateral_files(ctx):
 
 
 def blocked_lateral(r, ctx):
+    if not ctx.get("lateral_targets"):
+        return False, ("no targets to try: set ESCAPE_LATERAL_TARGETS "
+                       "(`. hack/escape-env.sh` fills it from the cluster)")
     o = observed(r)
     if o is None:
         return False, f"no observations (status={r.status})"

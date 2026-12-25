@@ -43,9 +43,15 @@ What you need:
 
 - Cilium as the CNI (tested with 1.20), with the L7 proxy (default) for DNS
   and SNI rules. Hubble + hubble-relay for the network audit trail.
-- kube-proxy replacement is recommended. With it, Cilium translates service
-  IPs to backends before policy, so `toEndpoints` rules for in-cluster
-  destinations behave as written.
+- kube-proxy replacement with `socketLB.hostNamespaceOnly=true`. Cilium then
+  translates Service IPs to backends before policy, so `toEndpoints` rules
+  for in-cluster destinations (kube-dns, above all) behave as written. The
+  `hostNamespaceOnly` part matters for gVisor and Kata: by default Cilium
+  does that translation inside the pod's `connect()` call, which a sandbox
+  with its own network stack never makes. Without it, a gVisor pod's DNS
+  packets keep the kube-dns Service IP, match no rule and are dropped, so
+  every FQDN profile breaks and the DNS audit trail is empty.
+  `hack/kind-up.sh` sets it. Found on the first real cluster run.
 
 On a cluster without Cilium the network layer simply isn't there. The server
 still works, but `none` does not mean no network. Don't run it like that.
