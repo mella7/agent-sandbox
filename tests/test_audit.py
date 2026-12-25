@@ -110,13 +110,14 @@ def test_hub_caps_events():
 
 
 def test_hub_stops_waiting_on_runner_exit():
-    hub = AuditHub()
+    """After the runner's exit: the grace period, not the whole settle window."""
+    hub = AuditHub(exit_grace=0.2)
     hub.begin("p", "c", since=None)
     hub.ingest(AuditEvent(time="2026-01-01T00:00:00Z", source="tetragon", kind="exit", pod="p",
                           args="/usr/bin/python3 -I /opt/agent-sandbox/runner.py run --nbytes 10"))
     t = time.monotonic()
     hub.finish("c", 5.0, wait_for_runner_exit=True)
-    assert time.monotonic() - t < 1.0
+    assert 0.15 <= time.monotonic() - t < 1.0
 
 
 def test_late_events_still_attach_to_call():
@@ -159,3 +160,26 @@ def test_parse_time_nanoseconds_and_offsets():
     b = parse_time("2026-11-29T11:00:01.123456+01:00")
     assert a is not None and abs(a - b) < 1e-5
     assert parse_time("garbage") is None
+
+
+def test_events_trailing_the_runner_exit_are_kept():
+    """runc: Tetragon reports the runner's exit, then Hubble's DNS proxy event
+    arrives a little later. Every ingest wakes the collector; it must keep
+    waiting out the grace period anyway, not stop at the first wake-up."""
+    import threading
+    hub = AuditHub(exit_grace=0.4)
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    hub.begin("p1", "c1", since=time.time())
+    hub.ingest(AuditEvent(time=now, source="tetragon", kind="exit", pod="p1",
+                          args="-I /opt/agent-sandbox/runner.py run --nbytes 10"))
+
+    def late():
+        time.sleep(0.05)
+        hub.ingest(AuditEvent(time=now, source="tetragon", kind="exit", pod="p1", args="main.py"))  # wake-up
+        time.sleep(0.15)
+        hub.ingest(AuditEvent(time=now, source="hubble", kind="dns", pod="p1", verdict="denied",
+                              dest_name="6d79.exfil.example.com"))
+    threading.Thread(target=late).start()
+    events, dropped, waited_ms = hub.finish("c1", settle_s=3.0, wait_for_runner_exit=True)
+    assert [e.source for e in events].count("hubble") == 1
+    assert 350 <= waited_ms < 1500, "grace period, not the full settle window"

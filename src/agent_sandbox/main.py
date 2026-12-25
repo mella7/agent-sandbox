@@ -46,7 +46,7 @@ def _api_server_ips() -> set[str]:
 
 
 def build_state(cfg: Config) -> AppState:
-    hub = AuditHub(cfg.audit.max_events_per_call, cfg.recent_calls)
+    hub = AuditHub(cfg.audit.max_events_per_call, cfg.recent_calls, exit_grace=cfg.audit.exit_grace_seconds)
     if cfg.backend == "local":
         from .backends.local import LocalBackend
         backend = LocalBackend(cfg)

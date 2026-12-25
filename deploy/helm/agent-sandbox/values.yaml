@@ -139,6 +139,9 @@ seccomp:
 audit:
   settle_seconds: 2.0
   max_events_per_call: 2000
+  # runc (Tetragon sees the runner exit): keep collecting this long after the
+  # exit for events that trail it, e.g. Hubble's DNS proxy records.
+  exit_grace_seconds: 1.5
   tetragon:
     enabled: true
     namespace: tetragon

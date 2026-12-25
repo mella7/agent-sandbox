@@ -121,6 +121,9 @@ class AuditConfig(BaseModel):
     falco: FalcoConfig = FalcoConfig()
     settle_seconds: float = 2.0
     max_events_per_call: int = 2000
+    # With a process-level source (Tetragon on runc), collection stops this
+    # long after the runner's exit event, instead of after settle_seconds.
+    exit_grace_seconds: float = 1.5
     # Paths under these prefixes are routine reads (interpreter, libraries)
     # and are dropped from the trail to keep it readable. Anything else that
     # is opened outside /tmp is kept.

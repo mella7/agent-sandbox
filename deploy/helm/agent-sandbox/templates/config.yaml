@@ -38,6 +38,7 @@ data:
     audit:
       settle_seconds: {{ .Values.audit.settle_seconds }}
       max_events_per_call: {{ .Values.audit.max_events_per_call }}
+      exit_grace_seconds: {{ .Values.audit.exit_grace_seconds }}
       tetragon:
         enabled: {{ .Values.audit.tetragon.enabled }}
         namespace: {{ .Values.audit.tetragon.namespace }}

@@ -52,8 +52,12 @@ class CallTrack:
 
 
 class AuditHub:
-    def __init__(self, max_events_per_call: int = 2000, recent_calls: int = 500, orphan_ttl: float = 120):
+    def __init__(self, max_events_per_call: int = 2000, recent_calls: int = 500, orphan_ttl: float = 120,
+                 exit_grace: float = 1.5):
         self.max_events = max_events_per_call
+        # After the runner's exit event, keep collecting this long: Hubble's
+        # DNS proxy events and Tetragon's kprobe events can arrive after it.
+        self.exit_grace = exit_grace
         self._lock = threading.Condition()
         # A one-shot pod has one track. A session pod has one per call, in
         # order; an event goes to the latest call that had started by then.
@@ -152,13 +156,21 @@ class AuditHub:
                 return [], 0, 0.0
             deadline = t0 + settle_s
             # With a process-level source we know a good stopping point: the
-            # exit event of the runner's exec. Otherwise wait the full window.
-            while time.monotonic() < deadline:
-                if wait_for_runner_exit and track.saw_runner_exit:
-                    # a little extra for Hubble/LSM events emitted around exit
-                    self._lock.wait(timeout=min(0.3, max(0.0, deadline - time.monotonic())))
+            # exit event of the runner's exec, plus a grace period for events
+            # that trail it (Hubble L7 via the relay, Tetragon kprobes).
+            # Otherwise wait the full window. Every ingest notifies this
+            # condition, so the wait loops on the clock, never on a wake-up:
+            # waking up early here is how runc calls used to lose those events.
+            end = deadline
+            grace_set = False
+            while True:
+                now = time.monotonic()
+                if not grace_set and wait_for_runner_exit and track.saw_runner_exit:
+                    end = min(deadline, now + self.exit_grace)
+                    grace_set = True
+                if now >= end:
                     break
-                self._lock.wait(timeout=max(0.0, deadline - time.monotonic()))
+                self._lock.wait(timeout=end - now)
             track.finished = True
             events = sorted(track.events, key=lambda e: (parse_time(e.time) or 0.0))
             return events, track.dropped, (time.monotonic() - t0) * 1000
