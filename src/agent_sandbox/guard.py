@@ -25,7 +25,7 @@ class RateLimited(Exception):
 
 
 class Quarantined(Exception):
-    """HTTP 423 / gRPC FAILED_PRECONDITION."""
+    """HTTP 423 / gRPC PERMISSION_DENIED (reason "quarantined")."""
 
     def __init__(self, scope: str, entry: QuarantineEntry):
         super().__init__(f"quarantined ({scope}): {entry.reason}")

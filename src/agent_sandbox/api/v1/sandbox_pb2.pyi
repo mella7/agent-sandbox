@@ -246,7 +246,14 @@ class CreateSessionRequest(_message.Message):
     def __init__(self, runtime: _Optional[str] = ..., network_profile: _Optional[str] = ..., image: _Optional[str] = ..., ttl_seconds: _Optional[int] = ..., labels: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class SessionInfo(_message.Message):
-    __slots__ = ("session_id", "runtime", "network_profile", "image", "pod", "created_at", "expires_at", "calls", "state", "closed_reason")
+    __slots__ = ("session_id", "runtime", "network_profile", "image", "pod", "created_at", "expires_at", "calls", "state", "closed_reason", "labels", "last_used_at")
+    class LabelsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     RUNTIME_FIELD_NUMBER: _ClassVar[int]
     NETWORK_PROFILE_FIELD_NUMBER: _ClassVar[int]
@@ -257,6 +264,8 @@ class SessionInfo(_message.Message):
     CALLS_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     CLOSED_REASON_FIELD_NUMBER: _ClassVar[int]
+    LABELS_FIELD_NUMBER: _ClassVar[int]
+    LAST_USED_AT_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     runtime: str
     network_profile: str
@@ -267,7 +276,9 @@ class SessionInfo(_message.Message):
     calls: int
     state: str
     closed_reason: str
-    def __init__(self, session_id: _Optional[str] = ..., runtime: _Optional[str] = ..., network_profile: _Optional[str] = ..., image: _Optional[str] = ..., pod: _Optional[str] = ..., created_at: _Optional[float] = ..., expires_at: _Optional[float] = ..., calls: _Optional[int] = ..., state: _Optional[str] = ..., closed_reason: _Optional[str] = ...) -> None: ...
+    labels: _containers.ScalarMap[str, str]
+    last_used_at: float
+    def __init__(self, session_id: _Optional[str] = ..., runtime: _Optional[str] = ..., network_profile: _Optional[str] = ..., image: _Optional[str] = ..., pod: _Optional[str] = ..., created_at: _Optional[float] = ..., expires_at: _Optional[float] = ..., calls: _Optional[int] = ..., state: _Optional[str] = ..., closed_reason: _Optional[str] = ..., labels: _Optional[_Mapping[str, str]] = ..., last_used_at: _Optional[float] = ...) -> None: ...
 
 class ExecuteInSessionRequest(_message.Message):
     __slots__ = ("session_id", "request")
@@ -282,6 +293,22 @@ class DeleteSessionRequest(_message.Message):
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     def __init__(self, session_id: _Optional[str] = ...) -> None: ...
+
+class GetSessionRequest(_message.Message):
+    __slots__ = ("session_id",)
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    def __init__(self, session_id: _Optional[str] = ...) -> None: ...
+
+class ListSessionsRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ListSessionsResponse(_message.Message):
+    __slots__ = ("sessions",)
+    SESSIONS_FIELD_NUMBER: _ClassVar[int]
+    sessions: _containers.RepeatedCompositeFieldContainer[SessionInfo]
+    def __init__(self, sessions: _Optional[_Iterable[_Union[SessionInfo, _Mapping]]] = ...) -> None: ...
 
 class ListRuntimesRequest(_message.Message):
     __slots__ = ()
