@@ -16,7 +16,9 @@ RUNNER = os.environ["AGENT_SANDBOX_LOCAL_RUNNER"]
 def run(code, language="python", timeout=5, files=None, limits=None, stdin=None, raw_payload=None):
     payload = raw_payload or json.dumps({
         "v": 1, "nonce": "testnonce", "language": language, "code": code, "timeout": timeout, "files": files or {},
-        "limits": limits or {}, "stdin": base64.b64encode(stdin).decode() if stdin else None,
+        # max_procs 0 by default: as a normal user, RLIMIT_NPROC counts all of
+        # the developer's processes, so 128 would make every fork fail.
+        "limits": {"max_procs": 0, **(limits or {})}, "stdin": base64.b64encode(stdin).decode() if stdin else None,
     }).encode()
     wd = os.path.join(tempfile.mkdtemp(), "work")
     t = time.monotonic()

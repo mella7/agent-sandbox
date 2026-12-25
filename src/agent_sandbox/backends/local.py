@@ -8,6 +8,7 @@ fails, which shows the tests are not passing vacuously.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -66,6 +67,13 @@ class LocalBackend:
         # Never sweep here: kill(-1) on the host would kill the developer's
         # own processes. The local backend gives no isolation anyway.
         args = [a for a in args if a != "--sweep"]
+        # Nor the per-UID process limit: the developer's desktop already has
+        # more processes than a sandbox is allowed, so every fork would fail.
+        payload = json.loads(stdin)
+        payload.setdefault("limits", {})["max_procs"] = 0
+        stdin = json.dumps(payload, separators=(",", ":")).encode()
+        if "--nbytes" in args:
+            args[args.index("--nbytes") + 1] = str(len(stdin))
         try:
             p = subprocess.run(args, input=stdin, capture_output=True, timeout=timeout_s)
             return ExecOutcome(p.stdout, p.stderr, p.returncode, False)
