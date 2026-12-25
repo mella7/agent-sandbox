@@ -44,6 +44,18 @@ need it.
   UID, so every fork failed.
 - A key with a timeout cap below the server default was refused even when it
   asked for no timeout.
+- runc audit trails lost events that arrive just after the sandboxed
+  process exits (Hubble's DNS proxy records, so DNS exfiltration attempts
+  went unrecorded): the hub now keeps collecting for a grace period
+  (`audit.exit_grace_seconds`).
+- Tetragon policies used `matchActions` with return-value filters, so their
+  rate limit was spent by the calls the filter discarded: a fork bomb's
+  refused `clone` was never recorded. They now use `matchReturnActions`;
+  `clone3` is hooked as well.
+- The escape suite reported masked `/proc` files (`/dev/null` bind mounts)
+  as host-file leaks.
+- The server couldn't read the chart-generated receipt key (mode 0400 on a
+  root-owned Secret file); the pod now uses `fsGroup`.
 - CI: kubeconform has no schema for Tetragon's policy kinds (now skipped
   there, still validated by the e2e cluster); the kind setup fetches gVisor
   from the release tarball.
