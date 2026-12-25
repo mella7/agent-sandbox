@@ -48,6 +48,14 @@ data:
         server: {{ .Values.audit.hubble.server }}
       falco:
         enabled: {{ .Values.audit.falco.enabled }}
+    sessions: {{ toJson .Values.sessions }}
+    policies: {{ toJson .Values.policies }}
+    quarantine: {{ toJson .Values.quarantine }}
+    receipts:
+      enabled: {{ .Values.receipts.enabled }}
+      key_file: /etc/agent-sandbox/receipts/{{ .Values.receipts.secretKey }}
+    alerts: {{ toJson .Values.alerts }}
+    public_url: {{ if .Values.publicUrl }}{{ .Values.publicUrl | quote }}{{ else }}null{{ end }}
 {{- if not .Values.apiKeys.existingSecret }}
 ---
 apiVersion: v1

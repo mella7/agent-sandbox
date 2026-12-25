@@ -1,0 +1,27 @@
+{{- if and .Values.receipts.enabled (not .Values.receipts.existingSecret) }}
+{{- /*
+The receipt signing key: 32 random bytes (an Ed25519 seed). Helm can't make
+Ed25519 PEM keys, and the server accepts the seed. Generated once: on upgrade
+the existing value is read back with lookup, so the key doesn't change and old
+receipts keep verifying. "keep" leaves it behind on helm uninstall for the same
+reason. (helm template has no cluster to look up, so it prints a fresh one.)
+*/}}
+{{- $name := "agent-sandbox-receipts" }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "as.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  {{- if and $existing $existing.data (index $existing.data .Values.receipts.secretKey) }}
+  {{ .Values.receipts.secretKey }}: {{ index $existing.data .Values.receipts.secretKey }}
+  {{- else }}
+  {{ .Values.receipts.secretKey }}: {{ randBytes 32 | b64enc }}
+  {{- end }}
+{{- end }}

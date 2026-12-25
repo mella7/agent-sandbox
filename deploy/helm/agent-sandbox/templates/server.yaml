@@ -1,3 +1,6 @@
+{{- if and (gt (int .Values.server.replicas) 1) (or .Values.sessions.enabled (index .Values.quarantine "on")) }}
+{{- fail "server.replicas > 1 needs sessions.enabled: false and quarantine.on: null. Sessions and quarantines are kept in the server's memory: with several replicas a session's next call can reach a replica that doesn't know it, and a quarantined agent could keep going on another replica." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,6 +36,11 @@ spec:
           image: {{ .Values.image.server }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["agent-sandbox-server"]
+          {{- if .Values.alertSecrets.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.alertSecrets.existingSecret }}
+          {{- end }}
           env:
             - name: AGENT_SANDBOX_CONFIG
               value: /etc/agent-sandbox/config/config.yaml
@@ -67,6 +75,9 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/agent-sandbox/config, readOnly: true}
             - {name: api-keys, mountPath: /etc/agent-sandbox/api-keys, readOnly: true}
+            {{- if .Values.receipts.enabled }}
+            - {name: receipts, mountPath: /etc/agent-sandbox/receipts, readOnly: true}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config
@@ -75,6 +86,12 @@ spec:
         - name: api-keys
           secret:
             secretName: {{ include "as.apiKeysSecret" . }}
+        {{- if .Values.receipts.enabled }}
+        - name: receipts
+          secret:
+            secretName: {{ .Values.receipts.existingSecret | default "agent-sandbox-receipts" }}
+            defaultMode: 0400
+        {{- end }}
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
@@ -140,6 +157,27 @@ spec:
         - ports:
             - {port: "4245", protocol: TCP}
             - {port: "80", protocol: TCP}
+    {{- with .Values.alertEgressFQDNs }}
+    # Alert webhooks. toFQDNs needs Cilium to see the DNS answers, hence the
+    # DNS rule naming the same hosts.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        {{- range . }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+    {{- end }}
 {{- if .Values.mcp.enabled }}
 ---
 apiVersion: apps/v1

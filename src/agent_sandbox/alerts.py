@@ -64,9 +64,14 @@ class AlertDispatcher:
             secret = os.environ.get(sink.secret_env) if sink.secret_env else None
             if secret:
                 headers["x-agent-sandbox-signature"] = "sha256=" + hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
+            url = sink.resolved_url()
+            if not url:
+                self.failed += 1
+                log.error("alert sink %s: env var %s is empty, alert dropped", sink.name, sink.url_env)
+                continue
             for attempt in range(4):
                 try:
-                    req = urllib.request.Request(sink.url, data=data, headers=headers, method="POST")
+                    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
                     with urllib.request.urlopen(req, timeout=10) as r:
                         if r.status < 300:
                             self.sent += 1

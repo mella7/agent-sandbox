@@ -47,15 +47,31 @@ def key_id(pub: Ed25519PublicKey) -> str:
     return sha256(raw)[:16]
 
 
+def load_key(path: str) -> Ed25519PrivateKey:
+    """A PEM Ed25519 private key, or the 32-byte seed in base64 (what the Helm
+    chart generates with randBytes, since Helm can't make Ed25519 PEM keys)."""
+    with open(path, "rb") as f:
+        data = f.read().strip()
+    if data.startswith(b"-----BEGIN"):
+        key = serialization.load_pem_private_key(data, password=None)
+        if not isinstance(key, Ed25519PrivateKey):
+            raise ValueError(f"{path}: not an Ed25519 private key")
+        return key
+    try:
+        seed = base64.b64decode(data, validate=True)
+    except ValueError:
+        seed = b""
+    if len(seed) != 32:
+        raise ValueError(f"{path}: neither a PEM Ed25519 key nor a base64 32-byte seed")
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
 class Signer:
     def __init__(self, key_file: str | None):
         self.ephemeral = False
         key = None
         if key_file and os.path.exists(key_file):
-            with open(key_file, "rb") as f:
-                key = serialization.load_pem_private_key(f.read(), password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise ValueError(f"{key_file}: not an Ed25519 private key")
+            key = load_key(key_file)
         if key is None:
             log.warning("receipts: no signing key at %s, using an ephemeral key (receipts won't verify "
                         "after a restart)", key_file)

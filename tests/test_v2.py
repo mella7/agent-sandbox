@@ -422,3 +422,27 @@ def test_grpc_policy_rate_and_quarantine_errors(grpc_stub, detector):
     d = error_detail(e.value)
     assert e.value.code() == grpc.StatusCode.PERMISSION_DENIED and d["reason"] == "quarantined"
     assert d["quarantine"]["call_id"] == r.call_id
+
+
+def test_signer_loads_a_base64_seed(tmp_path):
+    seed = Ed25519PrivateKey.generate().private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                                                      serialization.NoEncryption())
+    f = tmp_path / "seed"
+    f.write_text(base64.b64encode(seed).decode() + "\n")
+    a, b = Signer(str(f)), Signer(str(f))
+    assert a.key_id == b.key_id and not a.ephemeral
+    f.write_text(base64.b64encode(b"short").decode())
+    with pytest.raises(ValueError):
+        Signer(str(f))
+
+
+def test_alert_url_from_env(monkeypatch):
+    with pytest.raises(ValueError):
+        AlertSink(name="x")
+    with pytest.raises(ValueError):
+        AlertSink(name="x", url="https://a", url_env="B")
+    sink = AlertSink(name="x", url_env="SLACK_URL", format="slack")
+    monkeypatch.setenv("SLACK_URL", "https://hooks.example/abc")
+    assert sink.resolved_url() == "https://hooks.example/abc"
+    monkeypatch.delenv("SLACK_URL")
+    assert sink.resolved_url() is None

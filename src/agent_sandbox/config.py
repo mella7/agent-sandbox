@@ -172,11 +172,23 @@ class ReceiptConfig(BaseModel):
 
 class AlertSink(BaseModel):
     name: str
-    url: str
+    # Either the URL, or the env var holding it. A Slack webhook URL is a
+    # secret in itself, so keep it out of the ConfigMap with url_env.
+    url: str | None = None
+    url_env: str | None = None
     min_risk: Literal["low", "medium", "high", "critical"] = "high"
     format: Literal["json", "slack"] = "json"
     # Env var holding an HMAC secret; adds X-Agent-Sandbox-Signature: sha256=<hex>.
     secret_env: str | None = None
+
+    @model_validator(mode="after")
+    def _one_url(self):
+        if bool(self.url) == bool(self.url_env):
+            raise ValueError(f"alert sink {self.name!r}: set exactly one of url and url_env")
+        return self
+
+    def resolved_url(self) -> str | None:
+        return self.url or os.environ.get(self.url_env or "")
 
 
 class Config(BaseModel):
