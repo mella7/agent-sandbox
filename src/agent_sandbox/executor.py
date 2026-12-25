@@ -107,6 +107,11 @@ class Executor:
 
     def _validate(self, req: ExecuteRequest, principal: str = "anonymous", session: bool = False):
         runtime, profile, image_key, image, timeout = self._validate_request(req)
+        # No timeout asked for: use the server default, capped at what this
+        # key may use. Only an explicit timeout above the key's cap is refused.
+        cap = self.guard.policy(principal).max_timeout_seconds
+        if req.timeout_seconds is None and cap is not None:
+            timeout = min(timeout, cap)
         self.guard.check(principal, runtime=runtime.name, profile=profile.name, image=image_key, timeout=timeout,
                          session=session)
         return runtime, profile, image_key, image, timeout
