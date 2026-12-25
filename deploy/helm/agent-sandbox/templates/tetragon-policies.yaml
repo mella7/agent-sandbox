@@ -43,6 +43,12 @@ spec:
               rateLimit: "2s"
     # Failed opens: reading something that isn't there or isn't ours is the
     # interesting case (SA token, host files), and LSM hooks never see it.
+    #
+    # Selectors that filter on the return value use matchReturnActions, never
+    # matchActions: matchActions run when the function is entered, before the
+    # return value is known, so their rateLimit gets used up by the calls the
+    # return filter then discards (124 successful forks used it up and the one
+    # refused clone was never posted).
     - call: "sys_openat"
       syscall: true
       return: true
@@ -61,7 +67,7 @@ spec:
             - index: 0
               operator: "Equal"
               values: ["-1", "-2", "-13", "-30"]   # EPERM ENOENT EACCES EROFS
-          matchActions:
+          matchReturnActions:
             - action: Post
               rateLimit: "2s"
     {{- if .Values.audit.tetragon.writeErrors }}
@@ -81,7 +87,7 @@ spec:
             - index: 0
               operator: "Equal"
               values: ["-28"]   # ENOSPC
-          matchActions:
+          matchReturnActions:
             - action: Post
               rateLimit: "10s"
     {{- end }}
@@ -159,14 +165,20 @@ spec:
           type: "int"
           label: "syscall"
     # Process creation refused (pids limit / RLIMIT_NPROC). Rate limited:
-    # a fork bomb produces millions of these.
-    - call: "sys_clone"
+    # a fork bomb produces millions of these. Both clone and clone3: newer C
+    # libraries and runtimes create processes and threads with clone3, which
+    # a clone-only rule never sees. (clone3's first argument is a struct
+    # pointer, not flags, so only the return value is kept.)
+    {{- range list "sys_clone" "sys_clone3" }}
+    - call: {{ . | quote }}
       syscall: true
       return: true
+      {{- if eq . "sys_clone" }}
       args:
         - index: 0
           type: "uint64"
           label: "flags"
+      {{- end }}
       returnArg:
         index: 0
         type: "int"
@@ -175,9 +187,10 @@ spec:
             - index: 0
               operator: "Equal"
               values: ["-11"]   # EAGAIN
-          matchActions:
+          matchReturnActions:
             - action: Post
               rateLimit: "10s"
+    {{- end }}
     # Identity changes. Sandboxed code has no reason to call these at all.
     {{- range list "sys_setuid" "sys_setgid" "sys_setreuid" "sys_setregid" "sys_setresuid" "sys_setresgid" }}
     - call: {{ . | quote }}
