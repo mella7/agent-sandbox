@@ -25,8 +25,11 @@ webhooks, and a small web UI shows each call's trace. Sessions let an agent
 keep one sandbox across several calls when it needs state, with each call
 still audited on its own.
 
-<!-- Record with `vhs demo/demo.tape` against a running cluster, then:
-![demo: a prompt-injected agent tries to steal credentials](demo/demo.gif) -->
+![A prompt-injected agent tries to steal credentials: the sandbox blocks it, the audit trail flags it critical, the agent is quarantined and the signed receipt verifies](docs/demo.gif)
+
+<sub>A mock terminal session, drawn from the output of `demo/agent.py` and the
+CLI on a kind cluster (`docs/make_demo_gif.py`). To record the real thing:
+`vhs demo/demo.tape` against a running cluster.</sub>
 
 ## Why
 
