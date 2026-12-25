@@ -22,7 +22,7 @@ kind:
 	./hack/kind-up.sh
 
 escape:
-	AGENT_SANDBOX_URL=$(URL) AGENT_SANDBOX_TOKEN=$(TOKEN) ESCAPE_ALLOW_UNSAFE=1 $(PY) -m pytest -v escape-tests
+	. hack/escape-env.sh && AGENT_SANDBOX_URL=$(URL) AGENT_SANDBOX_TOKEN=$(TOKEN) ESCAPE_ALLOW_UNSAFE=1 $(PY) -m pytest -v escape-tests
 
 seccomp:
 	curl -fsSL https://raw.githubusercontent.com/moby/profiles/main/seccomp/default.json -o hack/moby-default.json
