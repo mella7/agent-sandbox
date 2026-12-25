@@ -31,7 +31,11 @@ jobs:
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
           for f in rendered.yaml rendered-ci.yaml; do
+            # Tetragon's TracingPolicy kinds aren't in the CRDs catalog. They are
+            # still checked: the e2e job applies them to a real Tetragon, and the
+            # API server validates them against its CRD.
             ~/go/bin/kubeconform -strict -summary \
+              -skip TracingPolicy,TracingPolicyNamespaced \
               -schema-location default \
               -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               "$f"
