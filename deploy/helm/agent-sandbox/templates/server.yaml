@@ -27,6 +27,9 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # Secret files are owned by root; fsGroup gives them this group so the
+        # server can read the receipt key with mode 0440 (not world-readable).
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       # A call can run for max_timeout_seconds; let in-flight calls finish.
@@ -90,7 +93,7 @@ spec:
         - name: receipts
           secret:
             secretName: {{ .Values.receipts.existingSecret | default "agent-sandbox-receipts" }}
-            defaultMode: 0400
+            defaultMode: 0440
         {{- end }}
         - name: tmp
           emptyDir:
